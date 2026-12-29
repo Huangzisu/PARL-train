@@ -1,0 +1,13 @@
+# Training overlay on the vLLM Conda environment. Accept torch 2.8.0+cu128.
+torch==2.8.0
+transformers==4.56.2
+verl==0.6.1
+peft==0.17.1
+numpy==1.26.4
+scipy==1.15.3
+opencv-python-headless==4.11.0.86
+tensordict==0.10.0
+torchdata==0.11.0
+
+# Ray cgraph needs CuPy. The 13.x line also supports veRL's NumPy 1.x.
+cupy-cuda12x==13.6.0

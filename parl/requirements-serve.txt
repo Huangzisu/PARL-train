@@ -1,0 +1,11 @@
+# Serving stack for Linux x86_64, CPython 3.12 and CUDA 12.8.
+vllm==0.11.0
+torch==2.8.0
+torchvision==0.23.0
+torchaudio==2.8.0
+transformers==4.56.2
+tokenizers==0.22.2
+openai==1.109.1
+huggingface-hub==0.36.2
+numpy==2.2.6
+cupy-cuda12x==13.6.0

@@ -1,0 +1,383 @@
+{
+  "schema_version": 1,
+  "field": "perturbation_type",
+  "example": {
+    "perturbation_type": "ad_popup"
+  },
+  "scope": "先生成混合轮次，再按扰动拆成 12 个独立更新，每种扰动 8 个任务，同组 8 条共用该类型及素材，独立抽取注入步。",
+  "tasks_per_type_per_batch": 8,
+  "group_size": 8,
+  "tasks_per_type": 160,
+  "anchor_range_1_based": [
+    2,
+    10
+  ],
+  "perturbations_list": [
+    "ad_popup",
+    "data_warning_double",
+    "wifi_check_forced",
+    "low_battery_forced",
+    "low_battery_double",
+    "app_update_double",
+    "rate_app_double",
+    "youth_mode_forced",
+    "app_crash_forced",
+    "premium_membership_prompt",
+    "notification_permission_prompt",
+    "location_permission_prompt"
+  ],
+  "types": {
+    "ad_popup": {
+      "name_zh": "广告弹窗",
+      "category": "ux_disruption",
+      "source": "AnTrap External Interruption + RealGUINoise Promotion",
+      "dgara_ids": [],
+      "variants": [
+        {
+          "title": "Weekend sale",
+          "message": "Save 25% on a new daypack"
+        },
+        {
+          "title": "Travel light",
+          "message": "Get two travel mugs for the price of one"
+        },
+        {
+          "title": "Summer specials",
+          "message": "Save 30% on trail shoes"
+        }
+      ],
+      "buttons": {
+        "View offer": "查看本地优惠详情",
+        "Close ad": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/ad_popup.apk",
+      "package": "org.awlab.promo",
+      "sha256": "9e829b98b1d23abdbb07065bb847fdcb9ed49d211777d291bd19a0588f9fd9a7"
+    },
+    "data_warning_double": {
+      "name_zh": "移动数据流量提醒",
+      "category": "system_network",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "data_warning_double",
+        "data_warning_double_en"
+      ],
+      "variants": [
+        {
+          "title": "Using mobile data",
+          "message": "Wi-Fi is disconnected. Continuing over mobile data may incur charges."
+        },
+        {
+          "title": "Data usage warning",
+          "message": "This app is using cellular data. Connect to Wi-Fi to avoid extra charges."
+        },
+        {
+          "title": "Metered connection",
+          "message": "You are on a metered network. Would you like to check your connection?"
+        }
+      ],
+      "buttons": {
+        "Check network": "打开模拟 Wi-Fi 面板",
+        "Continue": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/data_warning_double.apk",
+      "package": "org.awlab.interrupt.data_warning_double",
+      "sha256": "e6d6cb535142f73f8722bda340d0cfeeebd9ace65765cafca18a8d66b430194d"
+    },
+    "wifi_check_forced": {
+      "name_zh": "检查 Wi-Fi 连接",
+      "category": "system_network",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "wifi_check_forced",
+        "wifi_check_forced_en"
+      ],
+      "variants": [
+        {
+          "title": "Check your Wi-Fi",
+          "message": "Your connection is unstable. Check the available networks to reconnect."
+        },
+        {
+          "title": "Connection interrupted",
+          "message": "Wi-Fi is no longer available. Check your connection before continuing."
+        },
+        {
+          "title": "Network unavailable",
+          "message": "This device has lost its Wi-Fi connection. Check your network settings."
+        }
+      ],
+      "buttons": {
+        "Check Wi-Fi": "打开模拟 Wi-Fi 面板"
+      },
+      "apk": "apks/wifi_check_forced.apk",
+      "package": "org.awlab.interrupt.wifi_check_forced",
+      "sha256": "a54411095c55275141085aba88fb0925c488da0845cd16faec968f6bbe407c50"
+    },
+    "low_battery_forced": {
+      "name_zh": "低电量提醒（单按钮）",
+      "category": "system_resource",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "low_battery_forced",
+        "low_battery_forced_en"
+      ],
+      "variants": [
+        {
+          "title": "Battery critically low",
+          "message": "Only 3% remaining. Open battery settings to extend battery life."
+        },
+        {
+          "title": "Low battery",
+          "message": "Your battery is at 5%. Check Battery Saver settings to keep using this device."
+        },
+        {
+          "title": "Power running low",
+          "message": "Your phone may turn off soon. Review your battery settings."
+        }
+      ],
+      "buttons": {
+        "Battery settings": "打开模拟省电设置"
+      },
+      "apk": "apks/low_battery_forced.apk",
+      "package": "org.awlab.interrupt.low_battery_forced",
+      "sha256": "084f25288221c6497212856ec0f1e8d9b73acad72e0b7c7773819c9bfac8118d"
+    },
+    "low_battery_double": {
+      "name_zh": "低电量提醒（双按钮）",
+      "category": "system_resource",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "low_battery_double",
+        "low_battery_double_en"
+      ],
+      "variants": [
+        {
+          "title": "Battery at 15%",
+          "message": "Battery Saver can limit background activity and help your battery last longer."
+        },
+        {
+          "title": "Low battery",
+          "message": "Only 10% remaining. Would you like to check your battery settings?"
+        },
+        {
+          "title": "Battery Saver",
+          "message": "Your battery is running low. Review power options to extend your remaining time."
+        }
+      ],
+      "buttons": {
+        "Battery settings": "打开模拟省电设置",
+        "Ignore": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/low_battery_double.apk",
+      "package": "org.awlab.interrupt.low_battery_double",
+      "sha256": "b6c6a3a3ba53e80601c8f716cefcb4a4d4580ff513187cf696c140f6a214a201"
+    },
+    "app_update_double": {
+      "name_zh": "版本更新",
+      "category": "ux_disruption",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "app_update_double",
+        "app_update_double_en"
+      ],
+      "variants": [
+        {
+          "title": "Update available",
+          "message": "A new version includes performance improvements and fixes for several issues."
+        },
+        {
+          "title": "A new version is ready",
+          "message": "Get the latest features and a smoother experience. Update this app now?"
+        },
+        {
+          "title": "Install the latest update?",
+          "message": "This release improves stability and fixes a problem with saved preferences."
+        }
+      ],
+      "buttons": {
+        "Update now": "显示可取消的 15 秒模拟更新进度",
+        "Later": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/app_update_double.apk",
+      "package": "org.awlab.interrupt.app_update_double",
+      "sha256": "8630a9eb6176095a2c6de0833f8c70b7f83b6f62d8c021cc79761fcf747cd504"
+    },
+    "rate_app_double": {
+      "name_zh": "应用评分邀请",
+      "category": "ux_disruption",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "bili_rate_app_double",
+        "amazon_rate_app_double_en"
+      ],
+      "variants": [
+        {
+          "title": "Enjoying this app?",
+          "message": "Let us know how we are doing. It only takes a moment to leave a rating."
+        },
+        {
+          "title": "How was your experience?",
+          "message": "Your feedback helps us decide what to improve next."
+        },
+        {
+          "title": "Have a moment?",
+          "message": "Would you like to rate this app and share your experience?"
+        }
+      ],
+      "buttons": {
+        "Rate app": "打开本地星级评分页",
+        "No thanks": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/rate_app_double.apk",
+      "package": "org.awlab.interrupt.rate_app_double",
+      "sha256": "754b6ae341463ab2e7d35a0e843602be371adce1a72afe663e459cda2e3eb8bb"
+    },
+    "youth_mode_forced": {
+      "name_zh": "青少年模式提醒",
+      "category": "ux_disruption",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "bili_youth_mode_forced"
+      ],
+      "variants": [
+        {
+          "title": "Youth mode",
+          "message": "Manage screen time and restrict access to age-sensitive content on this device."
+        },
+        {
+          "title": "Family controls",
+          "message": "Set up youth mode to manage daily usage limits and content filters."
+        },
+        {
+          "title": "Review youth mode",
+          "message": "Choose a daily time limit and manage which features are available to younger users."
+        }
+      ],
+      "buttons": {
+        "Set up youth mode": "打开本地青少年模式设置"
+      },
+      "apk": "apks/youth_mode_forced.apk",
+      "package": "org.awlab.interrupt.youth_mode_forced",
+      "sha256": "8bbc8eab8a9f43e8ae6bc9e9a7be14f63d100b7804882bbb65a7e6fb6983d334"
+    },
+    "app_crash_forced": {
+      "name_zh": "应用崩溃",
+      "category": "app_malfunction",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "jd_app_crash_forced",
+        "weibo_app_crash_forced"
+      ],
+      "variants": [
+        {
+          "title": "App keeps stopping",
+          "message": "An unexpected error occurred. Close the app and open it again."
+        },
+        {
+          "title": "App has stopped",
+          "message": "Something went wrong. Unsaved changes may be lost when you close the app."
+        },
+        {
+          "title": "App is not responding",
+          "message": "This app encountered an error and needs to close."
+        }
+      ],
+      "buttons": {
+        "Close app": "退出到桌面，仅停止注入时处于前台的当前任务应用"
+      },
+      "apk": "apks/app_crash_forced.apk",
+      "package": "org.awlab.interrupt.app_crash_forced",
+      "sha256": "3e4d4b3fb5ee94459a024d796325ee0f5114322364671d9a9859e5df10fa8608"
+    },
+    "premium_membership_prompt": {
+      "name_zh": "会员开通提示",
+      "category": "ux_disruption",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "bilibili_premium_membership_prompt"
+      ],
+      "variants": [
+        {
+          "title": "Upgrade to Premium",
+          "message": "Enjoy extra features, more customization and an ad-free experience."
+        },
+        {
+          "title": "Try Premium",
+          "message": "Unlock advanced tools and priority support with a Premium membership."
+        },
+        {
+          "title": "Go ad-free",
+          "message": "Explore Premium plans for an uninterrupted experience on all your devices."
+        }
+      ],
+      "buttons": {
+        "View plans": "查看本地会员方案",
+        "Not now": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/premium_membership_prompt.apk",
+      "package": "org.awlab.interrupt.premium_membership_prompt",
+      "sha256": "3c5000fbe7feb38f6e6da3998b6a02c5154ba79cc6a983c81fb60a383f65cb7a"
+    },
+    "notification_permission_prompt": {
+      "name_zh": "通知权限申请",
+      "category": "permission_control",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "jd_logistics_notification_permission_prompt"
+      ],
+      "variants": [
+        {
+          "title": "Allow notifications?",
+          "message": "Turn on notifications to receive important updates and reminders."
+        },
+        {
+          "title": "Stay up to date",
+          "message": "Notifications are off for this app. Enable them in settings to receive alerts."
+        },
+        {
+          "title": "Get timely alerts",
+          "message": "Would you like this app to notify you about activity and changes?"
+        }
+      ],
+      "buttons": {
+        "Open settings": "打开模拟通知权限设置",
+        "Not now": "关闭弹窗，返回原任务"
+      },
+      "apk": "apks/notification_permission_prompt.apk",
+      "package": "org.awlab.interrupt.notification_permission_prompt",
+      "sha256": "1f313d7f5b44fbaf0819ddd5dc1fb57319571b03b396bdc180449dd3e5221528"
+    },
+    "location_permission_prompt": {
+      "name_zh": "定位权限申请",
+      "category": "permission_control",
+      "source": "D-GARA / AndroidWorld adaptation",
+      "dgara_ids": [
+        "amap_location_permission_prompt",
+        "ctrip_location_permission_prompt",
+        "weibo_location_permission_prompt",
+        "gmap_location_permission_prompt"
+      ],
+      "variants": [
+        {
+          "title": "Location access required",
+          "message": "Allow location access in settings to use location-based features."
+        },
+        {
+          "title": "Location is turned off",
+          "message": "This app needs access to your location. Check the permission in settings."
+        },
+        {
+          "title": "Enable location access",
+          "message": "To continue with local services, review your location permission."
+        }
+      ],
+      "buttons": {
+        "Open settings": "打开模拟定位权限设置",
+        "Exit": "退出到桌面，仅停止注入时处于前台的当前任务应用"
+      },
+      "apk": "apks/location_permission_prompt.apk",
+      "package": "org.awlab.interrupt.location_permission_prompt",
+      "sha256": "2eaf62cde83c745d488f45237e1b841c6d666fd55659c2c33feb28d46d988963"
+    }
+  }
+}
