@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from uitars_gigpo import bridge
 from uitars_gigpo.advantages import compute_batch_advantages
@@ -47,6 +48,33 @@ def panel(index, *, win=False, miss=False, button="Check Wi-Fi"):
 
 
 class CreditTest(unittest.TestCase):
+    def test_verified_publish_and_retry_use_policy_id(self):
+        from uitars_gigpo import train
+        with tempfile.TemporaryDirectory() as root:
+            db = Path(root) / "queue.sqlite3"
+            db.touch()
+            args = train.parse_args(["--db", str(db), "--batch-id", "b00001", "--shared-anchor",
+                                     "--nokl", "--output-root", root])
+            meta = dict(batch_id="b00001", task_ids=["t"], policy_version="base", status="ready",
+                        reward_mode="verified", credit_version="verified_v2", credit_v2_from=1,
+                        schedule="split", input_fingerprint="test", perturbation_type="ad_popup")
+            group = dict(task_id="t", policy_version="base", perturbation_type="ad_popup",
+                         rollouts=[{"completion_ids": ["one"]}])
+            actor = Mock()
+            actor.train_one_batch.return_value = {"optimizer_steps": 1}
+            with (patch.dict("sys.modules", {"uitars_gigpo.actor": actor}),
+                  patch.object(train, "get_batch", return_value=(meta, [group])),
+                  patch.object(train, "prepare_recorded", return_value=([], dict(decision_steps=0, training_tokens=0))),
+                  patch.object(train, "mark_trained") as publish):
+                result = train.run(args)
+                self.assertEqual(result["spec"]["advantage_mode"], "verified_v2")
+                self.assertEqual(train.run(args), result)
+                actor.train_one_batch.assert_called_once()
+                self.assertTrue(actor.train_one_batch.call_args.kwargs["output_dir"].name.startswith(".policy-b00001-"))
+                self.assertEqual(publish.call_count, 2)
+                for call in publish.call_args_list:
+                    self.assertEqual(call.args, (db, "b00001", "policy-b00001"))
+
     def test_switch_requires_a_closed_batch_and_survives_resume(self):
         with tempfile.TemporaryDirectory() as root:
             db = Path(root)/"queue.sqlite3"

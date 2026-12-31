@@ -322,16 +322,16 @@ def run(args, *, learners=None, export=True):
         if (not shared_anchor or args.local_episode_weight != 1 or args.omega != DEFAULT_OMEGA
                 or args.recovery_weight != DEFAULT_RECOVERY_WEIGHT or args.epsilon != 1e-6):
             raise ValueError("Verified mode requires the default shared-anchor diagnostic settings")
-        version = meta.get("credit_version", "verified_v1")
-        if version == "verified_v2":
+        credit_version = meta.get("credit_version", "verified_v1")
+        if credit_version == "verified_v2":
             spec["credit_v2_from"] = meta["credit_v2_from"]
         if last is not None and not args.prepare_only:
             parent_mode = parent_spec["advantage_mode"]
-            expected = "verified_v1" if int(meta["batch_id"][1:]) == meta.get("credit_v2_from") else version
+            expected = "verified_v1" if int(meta["batch_id"][1:]) == meta.get("credit_v2_from") else credit_version
             if parent_mode != expected or (parent_mode == "verified_v2" and
                                            parent_spec["credit_v2_from"] != spec["credit_v2_from"]):
                 raise ValueError("Unexpected change of verified credit rule")
-        spec.update(reward_mode="verified", advantage_mode=version, anchor_thought_weight=0.,
+        spec.update(reward_mode="verified", advantage_mode=credit_version, anchor_thought_weight=0.,
                     anchor_normalization="bounded_state", anchor_cap=ANCHOR_CAP, recovery_cap=RECOVERY_CAP,
                     partial_cap=PARTIAL_CAP, plan_date="2026-12-29", omega=None, recovery_weight=None,
                     alpha_rec=None, legacy_diagnostic_thought_weight=SHARED_THOUGHT_WEIGHT)
