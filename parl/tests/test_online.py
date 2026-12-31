@@ -133,6 +133,43 @@ class OnlineTest(unittest.TestCase):
         self.assertEqual(self.versions, ["base", "policy-b00001"])
         self.assertEqual(self.updates, ["b00001", "b00002"])
 
+    @patch.dict("os.environ", MG_GPUS="4", MG_RESIDENT="1")
+    def test_resident_rotation_and_pause(self):
+        bridge.initialize(self.db, {"pop": ["a", "b", "c"]}, batch_size=1)
+        self.args.update(keep=1, limit=2)
+        exports = []
+
+        def install(request, timeout):
+            self.assertFalse(self.ready.is_set())
+            version = json.loads(request.data)["version"]
+            self.versions.append(version)
+            return io.BytesIO(json.dumps({"model": UI_TARS.served_name(version)}).encode())
+
+        def update(*args, learners, export, **kwargs):
+            exports.append(export)
+            self.update(*args, **kwargs)
+
+        @contextmanager
+        def start(root, port, version, *, resident_env):
+            with self.policy(root, port, version, backbone=UI_TARS) as proc:
+                yield proc
+
+        with patch.object(online, "policy", side_effect=start) as launches, \
+             patch.object(online, "wait_policy"), patch.object(online.time, "sleep", self.collect), \
+             patch.object(online, "update", update), patch.object(online, "check_parent"), \
+             patch("urllib.request.build_opener") as opener:
+            opener.return_value.open.side_effect = install
+            self.assertFalse(online.drive(self.root, self.ready, **self.args))
+            self.assertEqual(launches.call_count, 1)
+            self.assertEqual(self.versions, ["base", "policy-b00001"])
+            self.assertEqual(exports, [False, True])
+            opener.return_value.open.side_effect = RuntimeError("replica mismatch")
+            with self.assertRaisesRegex(RuntimeError, "replica mismatch"):
+                online.drive(self.root, self.ready, **self.args)
+            self.assertFalse(self.ready.is_set())
+            self.assertEqual(bridge.current(self.db)["published_version"], "policy-b00002")
+            self.assertEqual(self.updates, ["b00001", "b00002"])
+
     def test_model_switch_and_queue_ownership(self):
         self.assertEqual(online.parse_args([]).run_dir, online.PROJECT / "run")
         self.assertFalse(online.parse_args([]).nokl)
@@ -213,6 +250,22 @@ class OnlineTest(unittest.TestCase):
             with patch("urllib.request.build_opener") as opener, self.assertRaisesRegex(RuntimeError, "Expected"):
                 opener.return_value.open.return_value = io.BytesIO(json.dumps(data).encode())
                 online.wait_policy(proc, 8000, "base", "fake.log")
+
+    @patch.dict("os.environ", MG_GPUS="4")
+    def test_four_gpu_sampling_and_training(self):
+        with patch.object(online, "child") as child, patch.object(online, "log"), \
+             patch.object(online, "wait_policy"):
+            child.return_value.__enter__.return_value.wait.return_value = 0
+            with online.policy(self.root, 8000, "base"):
+                cmd, env, _ = child.call_args.args
+                self.assertEqual(env["SERVE_GPU"], "0,1,2,3")
+                args = subprocess.check_output(cmd, cwd=online.PROJECT,
+                                               env={**env, "VLLM_BIN": "/bin/echo"}, text=True).split()
+                self.assertEqual(args[args.index("--data-parallel-size") + 1], "4")
+            online.update(self.root, "b00001", True, shared_anchor=True, nokl=True)
+            cmd, env, _ = child.call_args.args
+            self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "0,1,2,3")
+            self.assertEqual(cmd[cmd.index("--world-size") + 1], "4")
 
     def test_actual_serve_script_and_training_flags(self):
         cmd = subprocess.check_output(["bash", "scripts/serve_policy.sh", "base"], cwd=online.PROJECT,

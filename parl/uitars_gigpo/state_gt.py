@@ -133,13 +133,41 @@ def validate_attempts(con, uid, group, roll):
                   "generation seed differs from predeclared rule")
 
 
-def validate_mobile_group(group, uid, con, fingerprint):
+def validate_verdict(roll, kind):
+    v = roll["verdict"]
+    check(all(type(v[k]) is bool for k in ("goal", "clean", "raw_clean", "corrected", "advanced")),
+          "invalid state verdict")
+    check(type(roll["passed"]) is bool and roll["passed"] == (v["goal"] and v["clean"]),
+          "inconsistent task verdict")
+    if v["corrected"]:
+        trace = roll["intervention"]
+        app = trace["origin"].get("app")
+        events = [e for e in trace["events"] if e["event"] == "crash"]
+        check(kind == CRASH and app and len(events) == 1 and not v["raw_clean"]
+              and events[0].get("marker_after") == [True, app]
+              and events[0].get("marker_before") not in (None, [True, app]), "unverified crash correction")
+    else:
+        check(v["clean"] == v["raw_clean"], "unexpected side-effect waiver")
+    hits, count = v["hits"], v["checks"]
+    check(type(hits) is int and type(count) is int and ((hits, count) == (0, 0) or
+          (0 < hits < count and v["clean"] and not v["goal"] and roll["stop_reason"] == "COMPLETE")),
+          "invalid subgoal evidence")
+    invalid = roll["invalid_steps"]
+    check(isinstance(invalid, list) and all(type(t) is int and 1 <= t <= len(roll["steps"]) for t in invalid)
+          and invalid == sorted(set(invalid)), "invalid action indices")
+    for event in roll["intervention"]["events"]:
+        check((event["action"] == "NOOP") == (event["step"] in invalid), "invalid NOOP evidence")
+
+
+def validate_mobile_group(group, uid, con, fingerprint, reward_mode="legacy", credit_version=None):
     task, kind = group["task_id"], group["perturbation_type"]
     check(fingerprint == FIXED.fingerprint, "wrong experiment inputs")
     fixed_kind, fixed_ids = FIXED.batches[uid]
     check(kind == fixed_kind and task in fixed_ids, "unexpected task or perturbation")
     row = manifest()[task]
-    check(group["mobilegym"] == dict(batch=uid, variant=material(task, kind), schema=1),
+    verified = reward_mode == "verified"
+    schema = 3 if credit_version == "verified_v2" else 2 if verified else 1
+    check(group["mobilegym"] == dict(batch=uid, variant=material(task, kind), schema=schema),
           "material or batch mismatch")
     check(row["task_desc"] == group["task_desc"], "task drift")
     for i, roll in enumerate(group["rollouts"], 1):
@@ -152,3 +180,14 @@ def validate_mobile_group(group, uid, con, fingerprint):
               "task reward differs from state verdict")
         validate_attempts(con, uid, group, roll)
         score_state(kind, roll)
+        if verified:
+            validate_verdict(roll, kind)
+        if schema == 3:
+            trace = roll["intervention"]
+            check("origin_active" in trace, "missing active app evidence")
+            if roll["verdict"]["advanced"]:
+                from .credit import resolve
+                t = resolve(kind, trace).returned
+                check(t is not None and roll["anchor"] < t <= roll["anchor"] + 2
+                      and t < len(roll["steps"]) and roll["verdict"]["clean"]
+                      and (roll["reward"] or roll["verdict"]["hits"]), "unsupported recovery evidence")

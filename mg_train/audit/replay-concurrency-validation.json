@@ -1,0 +1,349 @@
+{
+  "hardware": "4 x A100 80GB, UI-TARS 1.5 7B",
+  "scope": "Isolated replay of recorded decisions and cached judgments, no new live sampling. Times refer to actor replay, not the entire online step. One observation per configuration.",
+  "method": "Gradients estimated from saved AdamW first moments (beta1=0.9), same parent in each pair; no clipping triggered. peak_gpu_gib is PyTorch learner allocation only. Both experimental variants used expandable_segments:True; baselines are prior measurements. No benchmark scores were measured.",
+  "batch_1": {
+    "decisions": 566,
+    "paired_decisions": 540,
+    "single_stream_vs_dual_stream": {
+      "name": [
+        "warm1",
+        "warmStreams"
+      ],
+      "spec": true,
+      "stats": true,
+      "grad_cosine": 0.9999398559552037,
+      "relative_l2": 0.010968282806306691,
+      "adapter_mae": 2.332044779507214e-8,
+      "adapter_max": 0.000019879171304637566,
+      "microbatches_by_rank": [
+        null,
+        null
+      ],
+      "replay_waves_by_rank": [
+        null,
+        [
+          73,
+          75,
+          74,
+          74
+        ]
+      ],
+      "replay_seconds": [
+        98.53565653297119,
+        94.41649600898381
+      ],
+      "peak_gpu_gib": [
+        32.94322395324707,
+        32.826430320739746
+      ],
+      "policy_loss": [
+        0.10975176387000829,
+        0.10975176387000829
+      ],
+      "grad_norm_before_clip": [
+        0.024331046268343925,
+        0.024326251819729805
+      ],
+      "mean_abs_logprob_delta": [
+        0.03087458137059614,
+        0.03087458137059614
+      ],
+      "replay_tokens_by_rank": [
+        [
+          11491,
+          11645,
+          11953,
+          11643
+        ],
+        [
+          11491,
+          11645,
+          11953,
+          11643
+        ]
+      ],
+      "optimizer_steps": [
+        1,
+        1
+      ]
+    },
+    "original_vs_single_stream": {
+      "name": [
+        "src",
+        "warm1"
+      ],
+      "spec": true,
+      "stats": true,
+      "grad_cosine": 0.9999404614798431,
+      "relative_l2": 0.010921356281138887,
+      "adapter_mae": 2.2775012098463776e-8,
+      "adapter_max": 0.000019906041416106746,
+      "microbatches_by_rank": [
+        null,
+        null
+      ],
+      "replay_waves_by_rank": [
+        null,
+        null
+      ],
+      "replay_seconds": [
+        98.72306253307033,
+        98.53565653297119
+      ],
+      "peak_gpu_gib": [
+        32.941386222839355,
+        32.94322395324707
+      ],
+      "policy_loss": [
+        0.10975176387000829,
+        0.10975176387000829
+      ],
+      "grad_norm_before_clip": [
+        0.024321550503373146,
+        0.024331046268343925
+      ],
+      "mean_abs_logprob_delta": [
+        0.03087458137059614,
+        0.03087458137059614
+      ],
+      "replay_tokens_by_rank": [
+        [
+          11491,
+          11645,
+          11953,
+          11643
+        ],
+        [
+          11491,
+          11645,
+          11953,
+          11643
+        ]
+      ],
+      "optimizer_steps": [
+        1,
+        1
+      ]
+    }
+  },
+  "batch_2_subset": {
+    "decisions": 36,
+    "original_repeat": {
+      "name": [
+        "ref1",
+        "ref2"
+      ],
+      "spec": true,
+      "stats": true,
+      "grad_cosine": 0.9999356932987972,
+      "relative_l2": 0.011342197865754054,
+      "adapter_mae": 1.3965220091449737e-8,
+      "adapter_max": 0.000013758676686848048,
+      "microbatches_by_rank": [
+        null,
+        null
+      ],
+      "steps_by_rank": [
+        [
+          9,
+          9,
+          9,
+          9
+        ],
+        [
+          9,
+          9,
+          9,
+          9
+        ]
+      ],
+      "replay_seconds": [
+        6.80800167308189,
+        6.7893718120176345
+      ],
+      "peak_gpu_gib": [
+        29.95327138900757,
+        29.95327138900757
+      ],
+      "policy_loss": [
+        0.000019223974959459156,
+        0.000019223974959459156
+      ],
+      "grad_norm_before_clip": [
+        0.006092039402574301,
+        0.006090488750487566
+      ],
+      "mean_abs_logprob_delta": [
+        0.037273688319527314,
+        0.037273688319527314
+      ],
+      "replay_tokens_by_rank": [
+        [
+          806,
+          769,
+          648,
+          774
+        ],
+        [
+          806,
+          769,
+          648,
+          774
+        ]
+      ],
+      "optimizer_steps": [
+        1,
+        1
+      ]
+    },
+    "rejected_padded_batch": {
+      "name": [
+        "live1",
+        "liveMB2"
+      ],
+      "spec": true,
+      "stats": true,
+      "grad_cosine": 0.9451965646844538,
+      "relative_l2": 0.3335336426447866,
+      "adapter_mae": 4.2678018985498056e-7,
+      "adapter_max": 0.000016877798771020025,
+      "microbatches_by_rank": [
+        null,
+        [
+          5,
+          5,
+          5,
+          5
+        ]
+      ],
+      "steps_by_rank": [
+        [
+          9,
+          9,
+          9,
+          9
+        ],
+        [
+          9,
+          9,
+          9,
+          9
+        ]
+      ],
+      "replay_seconds": [
+        6.864599040010944,
+        7.846560221049003
+      ],
+      "peak_gpu_gib": [
+        29.95327138900757,
+        45.17041730880737
+      ],
+      "policy_loss": [
+        0.000019223974959459156,
+        0.00004185186844551936
+      ],
+      "grad_norm_before_clip": [
+        0.006091812159866095,
+        0.006172975059598684
+      ],
+      "mean_abs_logprob_delta": [
+        0.037273688319527314,
+        0.03652329201454873
+      ],
+      "replay_tokens_by_rank": [
+        [
+          806,
+          769,
+          648,
+          774
+        ],
+        [
+          806,
+          769,
+          648,
+          774
+        ]
+      ],
+      "optimizer_steps": [
+        1,
+        1
+      ]
+    },
+    "single_stream_vs_dual_stream": {
+      "name": [
+        "live1",
+        "liveStreams"
+      ],
+      "spec": true,
+      "stats": true,
+      "grad_cosine": 0.9999351677868349,
+      "relative_l2": 0.011390996739010902,
+      "adapter_mae": 1.4216396948540932e-8,
+      "adapter_max": 0.000015184023141046055,
+      "microbatches_by_rank": [
+        null,
+        null
+      ],
+      "steps_by_rank": [
+        [
+          9,
+          9,
+          9,
+          9
+        ],
+        [
+          9,
+          9,
+          9,
+          9
+        ]
+      ],
+      "replay_seconds": [
+        6.864599040010944,
+        6.650161955039948
+      ],
+      "peak_gpu_gib": [
+        29.95327138900757,
+        29.848443508148193
+      ],
+      "policy_loss": [
+        0.000019223974959459156,
+        0.000019223974959459156
+      ],
+      "grad_norm_before_clip": [
+        0.006091812159866095,
+        0.006093290634453297
+      ],
+      "mean_abs_logprob_delta": [
+        0.037273688319527314,
+        0.037273688319527314
+      ],
+      "replay_tokens_by_rank": [
+        [
+          806,
+          769,
+          648,
+          774
+        ],
+        [
+          806,
+          769,
+          648,
+          774
+        ]
+      ],
+      "optimizer_steps": [
+        1,
+        1
+      ]
+    }
+  },
+  "code_sha256": {
+    "mg_train/README.md": "1c7cc8814fc3437845496ce3c8c6e1720ad00f643c73ea1cdb371a4b47e3fcb4",
+    "mg_train/run.sh": "b4951bc86a667ed83efa32c6f444a711258e036a1d23362dc028a6afef710143",
+    "parl/tests/test_replay.py": "03a219fca1f5acd2a364e78dc964d1afcc1724472ad46d4af11a161f4e3938b0",
+    "parl/uitars_gigpo/learners.py": "ba13f5a4b51a4ccce9329ea926ad2e13f1c6d004757505cdd4f5420af17eeccc",
+    "parl/uitars_gigpo/actor.py": "d6463548714ecc1e45d3af2abe033145cc81415aa4c92725adb8cf05b8eb5165"
+  }
+}

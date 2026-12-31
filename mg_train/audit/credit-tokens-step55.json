@@ -1,0 +1,78 @@
+[
+  {
+    "batch": "b00034",
+    "kind": "ad_popup",
+    "panel_wins": 0,
+    "verified_v1": {
+      "replay_steps": 838,
+      "skipped_zero_advantage_steps": 319,
+      "replay_tokens": 69524,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 0
+    },
+    "verified_v2": {
+      "replay_steps": 795,
+      "skipped_zero_advantage_steps": 362,
+      "replay_tokens": 66357,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 0
+    }
+  },
+  {
+    "batch": "b00039",
+    "kind": "app_crash_forced",
+    "panel_wins": 0,
+    "verified_v1": {
+      "replay_steps": 986,
+      "skipped_zero_advantage_steps": 377,
+      "replay_tokens": 80222,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 0
+    },
+    "verified_v2": {
+      "replay_steps": 929,
+      "skipped_zero_advantage_steps": 434,
+      "replay_tokens": 75655,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 0
+    }
+  },
+  {
+    "batch": "b00050",
+    "kind": "youth_mode_forced",
+    "panel_wins": 5,
+    "verified_v1": {
+      "replay_steps": 412,
+      "skipped_zero_advantage_steps": 1031,
+      "replay_tokens": 33238,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 0
+    },
+    "verified_v2": {
+      "replay_steps": 390,
+      "skipped_zero_advantage_steps": 1053,
+      "replay_tokens": 31456,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 384
+    }
+  },
+  {
+    "batch": "b00055",
+    "kind": "location_permission_prompt",
+    "panel_wins": 2,
+    "verified_v1": {
+      "replay_steps": 789,
+      "skipped_zero_advantage_steps": 790,
+      "replay_tokens": 65349,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 0
+    },
+    "verified_v2": {
+      "replay_steps": 753,
+      "skipped_zero_advantage_steps": 826,
+      "replay_tokens": 62729,
+      "blocked_positive_tokens": 0,
+      "panel_positive_tokens": 159
+    }
+  }
+]

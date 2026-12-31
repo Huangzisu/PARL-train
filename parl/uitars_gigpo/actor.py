@@ -4,6 +4,7 @@ from datetime import timedelta
 import functools
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -21,6 +22,22 @@ from verl.workers.actor.dp_actor import DataParallelPPOActor
 
 from .models import processor_kwargs
 from .objective import GROUP_WEIGHTS, NORMAL_KL_COEF
+
+
+def replay_batches(steps, size, token_budget):
+    """Keep rank order. Pair only short decisions; never pad or truncate."""
+    if size not in (1, 2) or token_budget <= 0:
+        raise ValueError("Use MG_REPLAY_STREAMS=1 or 2 and a positive MG_REPLAY_PAIR_TOKENS")
+    batch, tokens = [], 0
+    for step in steps:
+        length = len(step["prompt_ids"]) + len(step["response_ids"])
+        if batch and (len(batch) >= size or tokens + length > token_budget):
+            yield batch
+            batch, tokens = [], 0
+        batch.append(step)
+        tokens += length
+    if batch:
+        yield batch
 
 
 def split_replay(steps, world_size):
@@ -152,10 +169,28 @@ class ScreenshotActor(DataParallelPPOActor):
         """Accumulate one global update with different PPO and KL masks."""
         self.actor_module.train()
         self.actor_optimizer.zero_grad()
-        for step in steps:
-            self._step_loss(step, normalization_tokens).backward()
-            self.replayed += 1
-            if self.replayed % 50 == 0:
+        size = int(os.getenv("MG_REPLAY_STREAMS", "1"))
+        budget = int(os.getenv("MG_REPLAY_PAIR_TOKENS", "5600"))
+        self.replay_waves = 0
+        # Only overlap independent work: backward(i) with forward(i+1).
+        # Chain backwards explicitly: the two streams share the same .grad buffers.
+        side = torch.cuda.Stream(device=self.device) if size == 2 else None
+        for batch in replay_batches(steps, size, budget):
+            if len(batch) == 1:
+                self._step_loss(batch[0], normalization_tokens).backward()
+            else:
+                main = torch.cuda.current_stream(self.device)
+                side.wait_stream(main)
+                self._step_loss(batch[0], normalization_tokens).backward()
+                with torch.cuda.stream(side):
+                    second = self._step_loss(batch[1], normalization_tokens)
+                    side.wait_stream(main)
+                    second.backward()
+                    del second
+                main.wait_stream(side)
+            self.replay_waves += 1
+            self.replayed += len(batch)
+            if self.replayed % 50 < len(batch):
                 seconds = time.monotonic() - self.started
                 avg = seconds / self.replayed
                 print(f"rank {self.rank} replayed {self.replayed}/{len(steps)} steps, "
@@ -167,9 +202,9 @@ class ScreenshotActor(DataParallelPPOActor):
 
 
 def train_one_batch(steps, *, model_path, output_dir, normalization_tokens, learning_rate=1e-5,
-                    resume_dir=None, world_size=1, use_kl_loss=True):
+                    resume_dir=None, world_size=1, use_kl_loss=True, learners=None, export=True):
     """Called once by the trainer after scoring. Only the coordinator can publish a policy."""
-    if world_size not in (1, 2) or torch.cuda.device_count() != world_size:
+    if world_size not in (1, 2, 4) or torch.cuda.device_count() != world_size:
         raise RuntimeError(f"Expose exactly {world_size} learner GPU(s) via CUDA_VISIBLE_DEVICES")
     if normalization_tokens <= 0 or normalization_tokens < sum(sum(s["loss_mask"]) for s in steps):
         raise ValueError("Invalid full-batch token count")
@@ -188,7 +223,9 @@ def train_one_batch(steps, *, model_path, output_dir, normalization_tokens, lear
     with tempfile.TemporaryDirectory(dir=output_dir) as tmp:
         work = Path(tmp).resolve()
         args = (shards, model_path, output_dir, normalization_tokens, learning_rate, resume_dir, work)
-        if world_size == 1:
+        if learners is not None:
+            learners.run(args, export)
+        elif world_size == 1:
             _train_rank(0, *args)
         else:
             torch.multiprocessing.spawn(_train_rank, args=args, nprocs=world_size, join=True)
@@ -205,7 +242,9 @@ def train_one_batch(steps, *, model_path, output_dir, normalization_tokens, lear
     pg_loss = sum(r["policy_loss"] for r in reports)
     peak = [r["peak_gpu_gib"] for r in reports]
     seconds = [r["replay_seconds"] for r in reports]
-    return dict(world_size=world_size, steps_by_rank=counts, context_tokens_by_rank=lengths,
+    return dict(**{k: first[k] for k in ("projection_sha256",) if k in first},
+                replay_waves_by_rank=[r.get("replay_waves", 0) for r in reports],
+                world_size=world_size, steps_by_rank=counts, context_tokens_by_rank=lengths,
                 replay_tokens_by_rank=tokens, replay_seconds_by_rank=seconds,
                 replay_seconds=max(seconds), peak_gpu_gib_by_rank=peak, peak_gpu_gib=max(peak),
                 optimizer_steps=1, trainable_parameters=first["trainable_parameters"],
@@ -229,26 +268,36 @@ def _load_policy(model_path, device, resume_dir):
             task_type="CAUSAL_LM"))
     else:
         model = PeftModel.from_pretrained(base, Path(resume_dir) / "adapter", is_trainable=True)
-    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    if os.environ.get("MG_GRAD_CHECKPOINTING", "1") != "0":
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     return model, processor
 
 
-def _train_rank(rank, shards, model_path, output_dir, normalization_tokens, learning_rate, resume_dir, work):
+def _train_rank(rank, shards, model_path, output_dir, normalization_tokens, learning_rate, resume_dir, work,
+                *, cache=None, export=True):
     world_size = len(shards)
     steps = shards[rank]
     torch.cuda.set_device(rank)
     torch.manual_seed(42)
-    model, processor = _load_policy(model_path, f"cuda:{rank}", resume_dir)
+    torch.cuda.reset_peak_memory_stats(rank)
+    reuse = cache and cache["parent"] == resume_dir and cache["base"] == model_path
+    if reuse:
+        model, processor, optimizer = cache["state"]
+    else:
+        if cache is not None:
+            cache.clear()
+        model, processor = _load_policy(model_path, f"cuda:{rank}", resume_dir)
     vocab_size = model.get_input_embeddings().num_embeddings
     for step in steps:
         if max(max(step["prompt_ids"]), max(step["response_ids"])) >= vocab_size:
             raise ValueError(f"Token ID outside the model vocabulary for rollout {step['rollout_id']!r}")
     params = [p for p in model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(params, lr=learning_rate, weight_decay=0.)
-    if resume_dir is not None:
+    if not reuse:
+        optimizer = torch.optim.AdamW(params, lr=learning_rate, weight_decay=0.)
+    if not reuse and resume_dir is not None:
         optimizer.load_state_dict(torch.load(Path(resume_dir) / "optimizer.pt", map_location="cpu", weights_only=True))
-        for param_group in optimizer.param_groups:
-            param_group["lr"] = learning_rate
+    for param_group in optimizer.param_groups:
+        param_group["lr"] = learning_rate
     prior_steps = int(optimizer.state.get(params[0], {}).get("step", 0))
     if steps:
         result = _update_policy(steps, normalization_tokens, processor, model, optimizer,
@@ -271,12 +320,47 @@ def _train_rank(rank, shards, model_path, output_dir, normalization_tokens, lear
     if rank == 0:
         model.save_pretrained(output_dir / "adapter")
         torch.save(optimizer.state_dict(), output_dir / "optimizer.pt")
-        merged = model.merge_and_unload(safe_merge=True)
-        merged.save_pretrained(output_dir / "merged", safe_serialization=True, max_shard_size="4GB")
-        processor.save_pretrained(output_dir / "merged")
+        if export:
+            merged = model.merge_and_unload(safe_merge=True)
+            merged.save_pretrained(output_dir / "merged", safe_serialization=True, max_shard_size="4GB")
+            processor.save_pretrained(output_dir / "merged")
+        else:
+            result["projection_sha256"] = _projection_digest(model)
+    if cache is not None:
+        cache.clear()
+        if not export:
+            cache.update(parent=cache_parent(output_dir), base=model_path, state=(model, processor, optimizer))
+        torch.cuda.empty_cache()
     result.update(optimizer_steps=optimizer_steps, trainable_parameters=sum(p.numel() for p in params),
                   peak_gpu_gib=torch.cuda.max_memory_allocated(rank) / 2**30)
     (work / f"rank-{rank}.json").write_text(json.dumps(result, allow_nan=False))
+
+
+def cache_parent(stage):
+    # train.run creates .policy-bNNNNN-<random> and atomically renames it.
+    version = stage.name[1:].rsplit("-", 1)[0]
+    if not version.startswith("policy-b") or not version[8:].isdigit():
+        raise ValueError(f"Invalid policy stage: {stage}")
+    return stage.parent / version
+
+
+@torch.no_grad()
+def _projection_digest(model):
+    from .resident import projection_digest
+
+    def projections():
+        for i, layer in enumerate(model.get_base_model().model.language_model.layers):
+            for proj in ("q_proj", "v_proj"):
+                module = getattr(layer.self_attn, proj)
+                # PEFT safe_merge replaces .data, so retain the original storage.
+                weight = module.get_base_layer().weight.data
+                try:
+                    module.merge(safe_merge=True)
+                    yield f"layers.{i}.self_attn.{proj}", module.get_base_layer().weight
+                finally:
+                    module.get_base_layer().weight.data = weight
+                    module.merged_adapters.clear()
+    return projection_digest(projections())
 
 
 def _update_policy(steps, normalization_tokens, processor, model, optimizer, *, rank=0, world_size=1,
@@ -298,6 +382,7 @@ def _update_policy(steps, normalization_tokens, processor, model, optimizer, *, 
         print(f"rank {rank} replayed {worker.replayed}/{len(steps)} steps in {seconds:.2f}s",
               file=sys.stderr, flush=True)
         return dict(grad_norm_before_clip=grad_norm, policy_loss=sum(worker.pg_by_group.values()),
+                    replay_waves=worker.replay_waves,
                     policy_loss_by_group=worker.pg_by_group, kl_loss=worker.kl_loss,
                     kl_tokens=worker.kl_tokens, logp_abs_sum=worker.logp_abs_sum,
                     logp_max=worker.logp_max, replayed_steps=worker.replayed, replay_seconds=seconds)

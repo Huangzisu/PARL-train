@@ -42,10 +42,24 @@ def catalog():
     return data
 
 
-async def setup(env, row):
+class PlanClock:
+    """Set the plan's calendar date after every reset, before warming app stores."""
+    def __init__(self, env):
+        self.env = env
+
+    def __getattr__(self, name):
+        return getattr(self.env, name)
+
+    async def reset(self, *args, **kwargs):
+        await self.env.reset(*args, **kwargs)
+        await self.env.page.evaluate(
+            "() => window.__SIM_TIME__.setSimulatedTime('2026-12-29T12:00:00', true)")
+
+
+async def setup(env, row, *, verified=False):
     # The registry constructor pins sampled parameters but still runs _prepare and _post_sample.
     t = REG.create_task(row["task_id"], _seed=row["task_seed"], **row["params"])
-    initial, params = await Controller.setup(env, t, eval_mode="grounded")
+    initial, params = await Controller.setup(PlanClock(env) if verified else env, t, eval_mode="grounded")
     if (t.id != row["task_id"] or t.description != row["task_desc"] or list(t.apps) != row["apps"]
             or CFG.get_max_steps(t) != row["max_steps"] or t.difficulty != row["difficulty"]
             or bool(getattr(t, "answer_fields", None)) != row["answer_sheet"]
@@ -71,7 +85,7 @@ async def render(args):
                 for attempt in range(3):
                     try:
                         if args.check:
-                            await setup(env, data[key])
+                            await setup(env, data[key], verified=args.verified)
                             row = data[key]
                         else:
                             task = REG.create_task(key, _seed=chosen[key]._seed)
@@ -106,4 +120,5 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--check", action="store_true")
+    p.add_argument("--verified", action="store_true", help="Check the pinned training calendar")
     asyncio.run(render(p.parse_args()))

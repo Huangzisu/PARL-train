@@ -60,10 +60,11 @@ async def burst(port, bodies):
 
 def main():
     model = BACKBONES[os.getenv("MG_MODEL", "gui-owl")]
-    used = subprocess.check_output(["nvidia-smi","-i","0","--query-gpu=memory.used",
+    devices = online.device_list(4 if online.learner_count() == 4 else 1)
+    used = subprocess.check_output(["nvidia-smi","-i",devices,"--query-gpu=memory.used",
                                      "--format=csv,noheader,nounits"],text=True)
-    if int(used.strip()) > 2048:
-        raise SystemExit("GPU 0 is in use. Run when idle.")
+    if any(int(value) > 2048 for value in used.splitlines()):
+        raise SystemExit(f"GPU(s) {devices} in use. Run when idle.")
     log = ROOT / ".local/logs"
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)

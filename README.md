@@ -1,6 +1,6 @@
 # parl-train
 
-在同一台双卡服务器上运行 MobileGym、GUI-Owl / UI-TARS 采样、扰动注入、裁判评分和在线 LoRA 训练。GPU 0 用于推理，收齐一批后关闭 vLLM，用 GPU 0 和 1 更新一次，再部署新策略。训练入口是 `mg_train/run.sh`。
+在同一台服务器上运行 MobileGym、GUI-Owl / UI-TARS 采样、扰动注入、裁判评分和在线 LoRA 训练。默认使用双卡，入口为 `mg_train/run.sh`。UI-TARS 另支持四卡常驻模式。参阅 [UI-TARS 修改与验证报告](mg_train/UI_TARS_REPORT.md) 了解训练配置、奖励版本、历史回放与评测方法。
 
 ## 新机器首次运行
 
@@ -22,7 +22,7 @@ MG_RUN_NAME=gui-owl-mobilegym-v1 bash mg_train/run.sh
 
 - 首次启动自动执行 `bash mg_train/setup.sh`。只想安装、不占训练卡或调用裁判时，可先单独执行此命令。安装会读取已有模型，缺少时从 Hugging Face 下载所选基座。还会准备依赖、配套数据和网页构建。需能访问 Conda、PyPI、npm、Playwright、Ubuntu 软件源和 GitHub Releases。安装中断后可重跑。
 - `MG_MODEL` 默认 `gui-owl`。训练 UI-TARS 时用 `MG_MODEL=ui-tars MG_RUN_NAME=ui-tars-mobilegym-v1 bash mg_train/run.sh --max-batches 1`，后续保持相同模型和实验名。
-- `MG_RUN_NAME` 省略时默认 `gui-owl-mobilegym-s42` 或 `ui-tars-mobilegym-s42`。`MG_CONCURRENCY` 可设 1 到 64，默认 64。降低并发不会减少单批轨迹数。不要同时启动两个训练控制器。
+- 默认目录名为 `gui-owl-mobilegym-s42` 或 `ui-tars-mobilegym-s42-verified`。UI-TARS 续跑原版要显式设置 `MG_REWARD_MODE=legacy`，对应 `ui-tars-mobilegym-s42`。不要跨模式复用同一队列。`MG_CONCURRENCY` 可设 1 到 64，默认 64。降低并发不会减少单批轨迹数。不要同时启动两个训练控制器。
 - 新克隆不包含历史训练进度。单独使用同名目录会从 Base 开始。跨机续训需另行同步停机后的完整 `parl/run/<实验名>/`，包括数据库、采样记录、媒体和检查点，并保持基座文件和实际路径一致。
 
 ## 安装与路径
@@ -67,6 +67,6 @@ tail -f parl/run/gui-owl-mobilegym-v1/logs/train-b00001.log
 
 ## 固定实验
 
-[训练说明](mg_train/README.md) 包含奖励公式、重采、检查点和校验方法。仓库固定 160 个任务、12 种扰动和 240 批排程。每批一种扰动，8 个任务各 8 条独立轨迹，合计 15,360 条。训练默认使用 shared anchor，λ=1、ω=2、β=1.5、恢复奖励 0.75，无 KL。每版保留 LoRA、优化器和统计，自动管理的合并权重默认仅保留最新一版。
+[训练说明](mg_train/README.md) 包含奖励公式、重采、检查点和校验方法。仓库固定 160 个任务、12 种扰动和 240 批排程。每批一种扰动，8 个任务各 8 条独立轨迹，合计 15,360 条。原版使用 shared anchor，λ=1、ω=2、β=1.5、恢复奖励 0.75；UI-TARS 新建 verified 队列使用基于环境证据的 v2 分步优势。两者均无 KL。训练器每批保留 LoRA、优化器和统计，可另外开启按保存间隔归档和轮换。
 
 模拟器来自 [Purewhiter/mobilegym](https://github.com/Purewhiter/mobilegym/tree/5fbd3f34be0e9780ae4b1e9d5089963ddbd05d38)，本仓库加入了 `mg_train/` 和 `parl/`。保留了[上游说明](MOBILEGYM.md)、[中文说明](README_zh.md)、[许可证](LICENSE)、[数据许可](LICENSE-DATA)、[NOTICE](NOTICE) 和[免责声明](DISCLAIMER.md)。上游的演示分支同步工作流已停用。数据仅供非商业研究使用，请同时遵守模型及其他第三方材料的使用条件。

@@ -42,10 +42,10 @@ class RecordingTest(unittest.TestCase):
             ]}],
         }
 
-    def capture(self, cid, text):
+    def capture(self, cid, text, *, upstream_text=None):
         tokenizer = recording._tokenizer(self.args.base_model)
         ids = tokenizer.encode(text).ids + [tokenizer.token_to_id("<|im_end|>")]
-        choice = {"message": {"content": text}, "token_ids": ids,
+        choice = {"message": {"content": text if upstream_text is None else upstream_text}, "token_ids": ids,
                   "logprobs": {"content": [{"logprob": -0.5} for _ in ids]}}
         upstream = {"id": cid, "model": self.request["model"], "prompt_token_ids": [1, 151655, 2],
                     "choices": [choice]}
@@ -57,6 +57,21 @@ class RecordingTest(unittest.TestCase):
             self.assertTrue(payload["logprobs"] and payload["return_token_ids"])
             self.assertEqual(result["id"], cid)
             self.assertNotIn("prompt_token_ids", result)
+            return result["choices"][0]["message"]["content"]
+
+    def test_simulator_and_recorded_answer_follow_sampled_ids(self):
+        text = "Thought: 返回。\nAction: press_back()"
+        answer = self.capture("conflict", text, upstream_text="Action: press_home()")
+        self.assertEqual(answer, text)
+        with bridge.transaction(self.args.db) as con:
+            row = con.execute("SELECT answer, replay FROM decisions WHERE completion_id='conflict'").fetchone()
+        self.assertEqual(row["answer"], answer)
+        step = json.loads(row["replay"])
+        tok = recording._tokenizer(self.args.base_model)
+        ids = tok.encode(text).ids + [tok.token_to_id("<|im_end|>")]
+        self.assertEqual(step["response_ids"], ids)
+        self.assertEqual(step["old_log_probs"], [-0.5] * len(ids))
+        self.assertEqual(step["token_roles"][-1], "ignore")
 
     def test_replay_token_alignment_and_single_update(self):
         # Interleave two environments so arrival order differs from rollout order.

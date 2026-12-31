@@ -146,8 +146,8 @@ def judge_groups(db, uid, groups, screens, profile):
     return results
 
 
-def prepare_recorded(args, meta, groups):
-    """Join each judged text step to its own immutable vLLM decision before backprop."""
+def judge_recorded(args, meta, groups):
+    """Validate accepted groups and cache verdicts. Never normalize a partial batch."""
     replays = {}
     for group in groups:
         validate_group(group, meta["group_size"])
@@ -166,12 +166,21 @@ def prepare_recorded(args, meta, groups):
         screens = {cid: step["images"][index] for cid, step in replays.items()}
     profile = judge_profile(position, gui_owl=meta.get("model_key") == GUI_OWL.key)
     judged = judge_groups(args.db, meta["batch_id"], groups, screens, profile)
+    return replays, judged
+
+
+def prepare_recorded(args, meta, groups):
+    """Join each judged text step to its own immutable vLLM decision before backprop."""
+    replays, judged = judge_recorded(args, meta, groups)
     scored = compute_batch_advantages(
         judged, expected_tasks=len(meta["task_ids"]), group_size=meta["group_size"],
         omega=args.omega, epsilon=args.epsilon, alpha_rec=args.alpha_rec,
         recovery_weight=args.recovery_weight, local_episode_weight=args.local_episode_weight,
         shared_anchor=getattr(args, "shared_anchor", False),
     )
+    if meta.get("reward_mode") == "verified":
+        from .verified import apply_verified
+        apply_verified(scored, version=meta.get("credit_version", "verified_v1"))
     rows = []
     successes = anchors = training_tokens = 0
     for group in scored["groups"]:
@@ -196,6 +205,8 @@ def prepare_recorded(args, meta, groups):
                  anchor_moments=scored["anchor_moments"], recovery_segments=scored["recovery_segments"],
                  anchor_moments_by_type=scored["anchor_moments_by_type"],
                  scored_anchor_steps_by_type=scored["scored_anchor_steps_by_type"])
+    if "verified" in scored:
+        stats["verified"] = scored["verified"]
     if meta.get("schedule") == "split":
         rolls = [r for g in groups for r in g["rollouts"]]
         reasons = Counter(m["reason"] for r in rolls for m in r["missed_attempts"])
@@ -253,7 +264,7 @@ def select_for_replay(rows):
                       replay_tokens=sum(sum(row["loss_mask"]) for row in keep))
 
 
-def run(args):
+def run(args, *, learners=None, export=True):
     params = (args.local_episode_weight, args.omega, args.epsilon, args.alpha_rec, args.recovery_weight, args.lr)
     if not all(map(math.isfinite, params)):
         raise ValueError("Training parameters must be finite")
@@ -277,6 +288,10 @@ def run(args):
     last = version_dir(args.output_root, parent) if parent != "base" else None
     if last is not None and not args.prepare_only:
         check_parent(last, args.base_model)
+        if meta.get("schedule") == "split":
+            parent_spec = json.loads((last / "batch.json").read_text())["spec"]
+            if parent_spec.get("reward_mode", "legacy") != meta.get("reward_mode", "legacy"):
+                raise ValueError("Parent checkpoint belongs to a different reward mode")
     dest = version_dir(args.output_root, version)
     digest = hashlib.sha256()
     for group in groups:
@@ -302,6 +317,24 @@ def run(args):
     if meta.get("schedule") == "split":
         spec.update(input_fingerprint=meta["input_fingerprint"], generation_seed_rule="per_step_v1",
                     generation_root_seed=42)
+    if meta.get("reward_mode") == "verified":
+        from .verified import ANCHOR_CAP, RECOVERY_CAP, PARTIAL_CAP
+        if (not shared_anchor or args.local_episode_weight != 1 or args.omega != DEFAULT_OMEGA
+                or args.recovery_weight != DEFAULT_RECOVERY_WEIGHT or args.epsilon != 1e-6):
+            raise ValueError("Verified mode requires the default shared-anchor diagnostic settings")
+        version = meta.get("credit_version", "verified_v1")
+        if version == "verified_v2":
+            spec["credit_v2_from"] = meta["credit_v2_from"]
+        if last is not None and not args.prepare_only:
+            parent_mode = parent_spec["advantage_mode"]
+            expected = "verified_v1" if int(meta["batch_id"][1:]) == meta.get("credit_v2_from") else version
+            if parent_mode != expected or (parent_mode == "verified_v2" and
+                                           parent_spec["credit_v2_from"] != spec["credit_v2_from"]):
+                raise ValueError("Unexpected change of verified credit rule")
+        spec.update(reward_mode="verified", advantage_mode=version, anchor_thought_weight=0.,
+                    anchor_normalization="bounded_state", anchor_cap=ANCHOR_CAP, recovery_cap=RECOVERY_CAP,
+                    partial_cap=PARTIAL_CAP, plan_date="2026-12-29", omega=None, recovery_weight=None,
+                    alpha_rec=None, legacy_diagnostic_thought_weight=SHARED_THOUGHT_WEIGHT)
     position = getattr(args, "judge_images", None)
     if "completion_ids" in groups[0]["rollouts"][0]:
         spec["visual_judge" if position else "text_judge"] = judge_profile(position, gui_owl=backbone == GUI_OWL)
@@ -354,7 +387,8 @@ def run(args):
     stage = Path(tempfile.mkdtemp(prefix=f".{version}-", dir=args.output_root))
     try:
         started = time.monotonic()
-        report["actor"] = train_one_batch(rows, model_path=args.base_model,
+        extra = {} if learners is None else {"learners": learners, "export": export}
+        report["actor"] = train_one_batch(rows, model_path=args.base_model, **extra,
                                           output_dir=stage, learning_rate=args.lr, resume_dir=last,
                                           world_size=getattr(args, "world_size", 1),
                                           normalization_tokens=stats["training_tokens"], use_kl_loss=use_kl_loss)
@@ -372,7 +406,7 @@ def run(args):
     return report
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=PROJECT / "run/queue.sqlite3")
     parser.add_argument("--batch-id", required=True)
@@ -389,8 +423,8 @@ def main():
     parser.add_argument("--alpha-rec", type=float, default=RECOVERY_REWARD, choices=[RECOVERY_REWARD])
     parser.add_argument("--recovery-weight", "--beta", type=float, default=DEFAULT_RECOVERY_WEIGHT)
     parser.add_argument("--lr", type=float, default=1e-5)
-    parser.add_argument("--world-size", type=int, choices=(1, 2), default=1,
-                        help="Number of visible learner GPUs. The online controller selects two.")
+    parser.add_argument("--world-size", type=int, choices=(1, 2, 4), default=1,
+                        help="Number of visible learner GPUs.")
     parser.add_argument("--max-context", type=int, default=MAX_CONTEXT)
     parser.add_argument("--cache-merged", action="store_true",
                         help="Allow the online runner to expire this batch's merged serving copy")
@@ -398,9 +432,14 @@ def main():
     parser.add_argument("--judge-images", choices=("first", "last"),
                         help="Send the first or last image of each selected step to the external judge")
     parser.add_argument("--prepare-only", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.db.is_file():
         parser.error(f"Unknown database: {args.db}")
+    return args
+
+
+def main():
+    args = parse_args()
     with train_lock(args.db):
         print(json.dumps(run(args), indent=2, ensure_ascii=False, allow_nan=False))
 

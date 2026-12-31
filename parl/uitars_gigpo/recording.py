@@ -68,7 +68,7 @@ def response_roles(ids, text, base_model=BASE_MODEL):
     # Decode sampled IDs directly. Re-encoding message.content would lose box delimiters
     # and EOS, and may split sampled tokens differently.
     tokenizer = _tokenizer(base_model)
-    if tokenizer.decode(ids).strip() != text.strip():
+    if base_model == GUI_OWL.path and tokenizer.decode(ids).strip() != text.strip():
         raise ValueError("vLLM message differs from decoded response IDs. Check stop strings and tokenizer")
     pieces = [tokenizer.decode([token], skip_special_tokens=False) for token in ids]
     decoded = "".join(pieces)
@@ -123,10 +123,15 @@ def forward_chat(payload, policy_version, endpoint, media_root, *, backbone=UI_T
     if result["model"] != model or not result["id"] or len(result["choices"]) != 1:
         raise ValueError("Unexpected vLLM policy or completion count")
     choice = result["choices"][0]
+    ids = choice["token_ids"]
+    if backbone == UI_TARS:
+        # Share one text between the simulator, history and judge. vLLM's
+        # incremental decoder can omit an incomplete final UTF-8 sequence.
+        choice["message"]["content"] = _tokenizer(backbone.path).decode(
+            ids, skip_special_tokens=SAMPLING["skip_special_tokens"])
     text = choice["message"]["content"]
     if not isinstance(text, str) or not text.strip():
         raise ValueError("Missing policy response text")
-    ids = choice["token_ids"]
     step = {
         "prompt_ids": result["prompt_token_ids"], "response_ids": ids, "images": images,
         "old_log_probs": [item["logprob"] for item in choice["logprobs"]["content"]],

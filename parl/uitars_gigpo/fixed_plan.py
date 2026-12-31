@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,7 +63,15 @@ def read_plan(root=ROOT):
         batches[uid] = (kind, ids)
     if len(batches) != 240 or len(conditions) != 1920:
         raise ValueError("Incomplete task × perturbation coverage")
-    return FixedPlan(hashlib.sha256(lock).hexdigest(), tasks, spec, batches, conditions)
+    plan = FixedPlan(hashlib.sha256(lock).hexdigest(), tasks, spec, batches, conditions)
+    override = os.environ.get("MG_SHUFFLE_PLAN")
+    if override:
+        from .shuffle import shuffled
+        config = json.loads(Path(override).read_text())
+        plan, expected = shuffled(plan, config["frozen"], config["seed"])
+        if config != expected:
+            raise ValueError("Shuffle manifest differs from the reproducible schedule")
+    return plan
 
 
 if __name__ == "__main__":

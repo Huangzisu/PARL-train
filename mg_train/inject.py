@@ -7,7 +7,9 @@ OVERLAY = Path(__file__).with_name("overlay.js").read_text()
 
 
 class Intervention:
-    def __init__(self, kind, variant):
+    def __init__(self, kind, variant, *, verified=False, witness_origin=False):
+        self.verified = verified
+        self.witness_origin = witness_origin
         self.kind = kind
         spec = SPEC["types"][kind]
         self.args = dict(kind=kind, buttons=list(spec["buttons"]), variant=spec["variants"][variant],
@@ -17,21 +19,36 @@ class Intervention:
 
     async def inject(self, env):
         origin = await env.get_route()
+        if self.witness_origin:
+            active = await env.page.evaluate("window.__OS__.getState().activeAppId ?? null")
         if self.kind == CRASH and not origin.get("app"):
             return None
         if not await env.page.evaluate(OVERLAY, self.args):
             return None
         self.stage = "dialog"
         self.trace = dict(origin=origin, events=[])
+        if self.witness_origin:
+            self.trace["origin_active"] = active
         obs = await env._get_observation(include_state=False)
         if not await env.page.evaluate("window.__parl.visible()"):
             return None
         return obs
 
+    @staticmethod
+    async def _marker(env):
+        return await env.page.evaluate("""() => {
+            const p = window.__SIM__.getState().os.preferences;
+            const k = 'os_recents_closed_app';
+            return [Object.hasOwn(p, k), p[k] ?? null];
+        }""")
+
     async def step(self, env, action, step):
         if not self.stage:
             return await env.step(action)
         before = self.stage
+        witness = self.verified and self.kind == CRASH and before == "dialog"
+        if witness:
+            prior = await self._marker(env)
         kind = action.action_type
         executed = action
         if before != "closed":
@@ -60,6 +77,9 @@ class Intervention:
             event = dict(stage="closed", event="outside", button=None)
         else:
             event = await env.page.evaluate("window.__parl.state")
+        if witness and event["event"] == "crash":
+            event["marker_before"] = prior
+            event["marker_after"] = await self._marker(env)
         self.stage = event.pop("stage")
         active = await env.page.evaluate("window.__OS__.getState().activeAppId ?? null")
         self.trace["events"].append(dict(step=step, before=before, after=self.stage,

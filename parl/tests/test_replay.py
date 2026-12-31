@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from uitars_gigpo.train import select_for_replay, set_loss_denominators
 
@@ -61,6 +62,45 @@ def tiny_update(rank, shards, n, work):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_streamed_replay_matches_serial_gradient_and_handles_long_rows(self):
+        import torch
+        from uitars_gigpo.actor import ScreenshotActor, replay_batches
+
+        steps = [row([v] * n, [1] * n) for v, n in [(1., 2), (-2., 1), (.3, 7), (4., 3),
+                                                    (.2, 1), (-.4, 2)]]
+        waves = list(replay_batches(steps, 2, 6))
+        self.assertEqual([len(w) for w in waves], [2, 1, 2, 1])
+        self.assertEqual([s for w in waves for s in w], steps)
+        if not torch.cuda.is_available():
+            self.skipTest("requires a CUDA device to verify stream ordering")
+
+        def run(size):
+            model = torch.nn.Linear(128, 64, bias=False, device="cuda")
+            with torch.no_grad():
+                model.weight.fill_(.005)
+            opt = torch.optim.SGD(model.parameters(), lr=.1)
+            seen = set()
+
+            def loss(step, denominator):
+                seen.add(torch.cuda.current_stream().cuda_stream)
+                x = torch.full((len(step["response_ids"]), 128), step["advantages"][0], device="cuda")
+                return model(x).square().sum() / denominator
+
+            def update():
+                norm = model.weight.grad.norm()
+                opt.step()
+                return norm
+
+            actor = SimpleNamespace(actor_module=model, actor_optimizer=opt, device=model.weight.device,
+                                    replayed=0, _step_loss=loss, _optimizer_step=update)
+            with patch.dict("os.environ", MG_REPLAY_STREAMS=str(size), MG_REPLAY_PAIR_TOKENS="6"):
+                norm = ScreenshotActor.update_screenshots(actor, steps, 16)
+            self.assertEqual(len(seen), size)
+            self.assertEqual(actor.replayed, len(steps))
+            return norm, model.weight.detach().cpu()
+
+        torch.testing.assert_close(run(1), run(2), atol=0, rtol=0)
+
     def test_nokl_skips_zero_normal_rows_without_changing_group_means(self):
         import torch
 

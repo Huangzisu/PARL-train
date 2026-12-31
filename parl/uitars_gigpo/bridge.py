@@ -83,7 +83,7 @@ def _queue_model(config):
 
 
 def initialize(db, catalog, seed=42, batch_size=None, group_size=8, *, perturbation_type=None, schedule="auto",
-               backbone=UI_TARS):
+               backbone=UI_TARS, reward_mode="legacy"):
     """Accept the local AndroidWorld task list or a legacy type-to-ID catalog."""
     supplied = catalog
     descriptions = {}
@@ -139,19 +139,25 @@ def initialize(db, catalog, seed=42, batch_size=None, group_size=8, *, perturbat
         if schedule == "split":
             from .fixed_plan import read_plan
             fixed = read_plan()
+            if reward_mode not in ("legacy", "verified") or (reward_mode == "verified" and backbone != UI_TARS):
+                raise ValueError("Invalid MobileGym reward mode or model")
+            schema = 4 if reward_mode == "verified" else 2
             if (not descriptions or {r["task_id"]: r for r in supplied} != fixed.tasks
                     or batch_size not in (None, 8) or group_size != 8 or perturbation_type is not None):
                 raise ValueError("MobileGym requires the fixed 160 instances and 8 × 8 batches")
             plan = list(fixed.batches.values())
             fingerprint = fixed.fingerprint
-            con.execute("CREATE TABLE IF NOT EXISTS mobilegym_split (schema_version INTEGER)")
+            con.execute("CREATE TABLE IF NOT EXISTS mobilegym_split (schema_version INTEGER, credit_v2_from INTEGER)")
             if old:
+                saved_schema = con.execute("SELECT schema_version FROM mobilegym_split").fetchall()
+                if len(saved_schema) != 1 or saved_schema[0][0] not in ((3, 4) if schema == 4 else (2,)):
+                    raise ValueError("Reward mode differs from existing queue; use a separate run directory")
                 existing = [(uid, k, json.loads(ids)) for uid, k, ids in con.execute(
                     "SELECT batch_id,kind,tasks FROM batches ORDER BY idx")]
                 if existing != [(uid, k, ids) for uid, (k, ids) in fixed.batches.items()]:
                     raise ValueError("Saved MobileGym queue differs from the fixed batch plan")
             else:
-                con.execute("INSERT INTO mobilegym_split VALUES(2)")
+                con.execute("INSERT INTO mobilegym_split VALUES(?,?)", (schema, 1 if schema == 4 else None))
         else:
             rng = random.Random(seed)
             if schedule == "mixed":
@@ -202,9 +208,47 @@ def _meta(con, row):
                 policy_version=row["policy"], published_version=row["published"], status=status)
     if split:
         meta["input_fingerprint"] = config["fingerprint"]
+        split_config = con.execute("SELECT * FROM mobilegym_split").fetchone()
+        schema = split_config["schema_version"]
+        if schema not in (2, 3, 4):
+            raise ValueError("Unknown MobileGym queue schema")
+        meta["reward_mode"] = "legacy" if schema == 2 else "verified"
+        if schema == 4:
+            start = split_config["credit_v2_from"]
+            if type(start) is not int or not 1 <= start <= 240:
+                raise ValueError("Invalid credit boundary")
+            if row["idx"] >= start:
+                meta["credit_version"] = "verified_v2"
+                meta["credit_v2_from"] = start
     if not mixed:
         meta["perturbation_type"] = row["kind"]
     return meta
+
+
+def enable_credit_v2(db):
+    """One-way switch on an idle verified queue. Historical batches retain v1."""
+    import fcntl
+    with Path(db).with_name("online.lock").open("a") as online, Path(str(db)+".train.lock").open("a") as train:
+        for lock in (online, train):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with transaction(db, write=True) as con:
+            if [tuple(x) for x in con.execute("SELECT * FROM mobilegym_split")] != [(3,)]:
+                raise ValueError("Expected a verified v1 queue")
+            rows = con.execute("SELECT * FROM batches ORDER BY idx").fetchall()
+            start = 1 + sum(row["published"] is not None for row in rows)
+            if len(rows) != 240 or start > len(rows):
+                raise ValueError("Invalid or finished training plan")
+            for i, row in enumerate(rows, 1):
+                expected = ("base" if i == 1 else f"policy-b{i-1:05d}", f"policy-b{i:05d}")
+                if row["idx"] != i or row["batch_id"] != f"b{i:05d}" or (
+                        row["policy"], row["published"]) != (expected if i < start else (None, None)):
+                    raise ValueError("Switch credit only between completed and unopened batches")
+            for table in ("decisions", "groups_data", "judgments", "judgment_parts"):
+                if con.execute(f"SELECT 1 FROM {table} WHERE batch_id >= ? LIMIT 1", (f"b{start:05d}",)).fetchone():
+                    raise ValueError("Future batch already has samples")
+            con.execute("ALTER TABLE mobilegym_split ADD COLUMN credit_v2_from INTEGER")
+            con.execute("UPDATE mobilegym_split SET schema_version=4,credit_v2_from=?", (start,))
+            return start
 
 
 def open_batch(db, policy_version):
@@ -386,7 +430,8 @@ def put_group(db, uid, group):
             group = _bind_decisions(con, uid, group)
             if "mobilegym" in group:
                 from .state_gt import validate_mobile_group
-                validate_mobile_group(group, uid, con, meta["input_fingerprint"])
+                validate_mobile_group(group, uid, con, meta["input_fingerprint"], meta["reward_mode"],
+                                      meta.get("credit_version"))
         validate_group(group, group_size=meta["group_size"])
         raw = json.dumps(group, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
         duplicate = con.execute("SELECT payload FROM groups_data WHERE batch_id=? AND task=?", (uid, task)).fetchone()
@@ -404,10 +449,10 @@ def put_group(db, uid, group):
         return {"accepted": True, "duplicate": False}
 
 
-def get_batch(db, uid):
+def get_batch(db, uid, *, allow_collecting=False):
     with transaction(db) as con:
         meta = _meta(con, con.execute("SELECT * FROM batches WHERE batch_id=?", (uid,)).fetchone())
-        if meta["status"] not in ("ready", "trained"):
+        if meta["status"] not in ("ready", "trained") and not (allow_collecting and meta["status"] == "collecting"):
             raise ValueError(f"Batch {uid} is {meta['status']}; missing {len(meta['missing_task_ids'])} groups")
         return meta, [json.loads(r[0]) for r in con.execute(
             "SELECT payload FROM groups_data WHERE batch_id=? ORDER BY task", (uid,))]

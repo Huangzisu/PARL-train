@@ -1,18 +1,21 @@
 """Run the complete sampling, judging and training schedule from the durable queue."""
 
 import argparse
-from contextlib import contextmanager, nullcontext
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, ExitStack, redirect_stderr
 from datetime import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -27,6 +30,17 @@ from .recording import MAX_CONTEXT
 
 PROJECT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
+
+
+def learner_count():
+    count = int(os.environ.get("MG_GPUS", "2"))
+    if count not in (2, 4):
+        raise ValueError("MG_GPUS must be 2 or 4")
+    return count
+
+
+def device_list(count):
+    return ",".join(map(str, range(count)))
 
 
 def log(message):
@@ -86,40 +100,79 @@ def wait_policy(proc, port, version, logfile, timeout=900, *, backbone=UI_TARS):
 
 
 @contextmanager
-def policy(root, port, version, *, backbone=UI_TARS):
+def policy(root, port, version, *, backbone=UI_TARS, resident_env=None):
     if version != "base":
         check_parent(root / "checkpoints" / version, backbone.path)
     logfile = root / "logs" / f"serve-{version}.log"
     env = backbone.child_env({k: v for k, v in os.environ.items() if not k.startswith("JUDGE_")})
+    if resident_env:
+        env.update(resident_env)
     mm = processor_kwargs(backbone.model_type)
-    env.update(SERVE_GPU="0", SERVE_PORT=str(port), CHECKPOINT_ROOT=str(root / "checkpoints"),
+    serve_devices = device_list(4 if learner_count() == 4 else 1)
+    env.update(SERVE_GPU=serve_devices, SERVE_PORT=str(port), CHECKPOINT_ROOT=str(root / "checkpoints"),
                POLICY_BASE_MODEL=str(backbone.path), POLICY_MODEL_NAME=backbone.name,
                POLICY_MM_KWARGS=json.dumps(mm) if mm else "")
-    log(f"Loading {backbone.served_name(version)} on GPU 0. See {logfile}")
+    log(f"Loading {backbone.served_name(version)} on GPU(s) {serve_devices}. See {logfile}")
     with child(["bash", "scripts/serve_policy.sh", version], env, logfile) as proc:
         wait_policy(proc, port, version, logfile, backbone=backbone)
         yield proc
 
 
-def update(root, uid, cache_merged, *, backbone=UI_TARS, shared_anchor=False, nokl=False):
+class ResidentPolicy:
+    def __init__(self, stack, root, port):
+        self.stack, self.root, self.port = stack, root, port
+        self.proc = None
+        self.token = secrets.token_hex(32)
+
+    def select(self, version):
+        if self.proc is None:
+            receipts = self.stack.enter_context(tempfile.TemporaryDirectory(dir=self.root))
+            env = dict(PARL_RECEIPTS=receipts, PARL_INSTALL_TOKEN=self.token)
+            self.proc = self.stack.enter_context(policy(self.root, self.port, "base", resident_env=env))
+        if version != "base":
+            check_parent(self.root / "checkpoints" / version, UI_TARS.path)
+            request = urllib.request.Request(
+                f"http://{HOST}:{self.port}/parl/install", data=json.dumps({"version": version}).encode(),
+                headers={"Content-Type": "application/json", "X-Parl-Token": self.token})
+            start = time.monotonic()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=180) as response:
+                if json.load(response)["model"] != UI_TARS.served_name(version):
+                    raise RuntimeError("Unexpected policy installation response")
+            wait_policy(self.proc, self.port, version, self.root / "logs/serve-base.log", timeout=15)
+            log(f"{version} verified on all four replicas in {time.monotonic()-start:.2f}s")
+        return nullcontext(self.proc)
+
+
+def update(root, uid, cache_merged, *, backbone=UI_TARS, shared_anchor=False, nokl=False,
+           learners=None, export=True):
     logfile = root / "logs" / f"train-{uid}.log"
+    world_size = learner_count()
+    devices = device_list(world_size)
     cmd = [sys.executable, "-u", "-m", "uitars_gigpo.train", "--batch-id", uid,
            "--db", str(root / "queue.sqlite3"), "--media-root", str(root / "media"),
            "--output-root", str(root / "checkpoints"), "--max-context", str(MAX_CONTEXT),
-           "--judge-images", "last", "--world-size", "2", "--base-model", str(backbone.path)]
+           "--judge-images", "last", "--world-size", str(world_size), "--base-model", str(backbone.path)]
     if cache_merged:
         cmd.append("--cache-merged")
     if shared_anchor:
         cmd.append("--shared-anchor")
     if nokl:
         cmd.append("--nokl")
-    log(f"{uid} ready. Judging once, then updating LoRA on GPUs 0 and 1. See {logfile}")
-    env = {**backbone.child_env(os.environ), "CUDA_VISIBLE_DEVICES": "0,1", "HF_HUB_OFFLINE": "1",
+    log(f"{uid} ready. Judging once, then updating LoRA on GPUs {devices}. See {logfile}")
+    if learners is not None:
+        from . import train
+        args = train.parse_args(cmd[4:])
+        with train.train_lock(args.db), logfile.open("a", buffering=1) as stream, redirect_stderr(stream):
+            report = train.run(args, learners=learners, export=export)
+            print(json.dumps(report, ensure_ascii=False), file=stream)
+        return
+    env = {**backbone.child_env(os.environ), "CUDA_VISIBLE_DEVICES": devices, "HF_HUB_OFFLINE": "1",
            "OMP_NUM_THREADS": "4", "TOKENIZERS_PARALLELISM": "false"}
     with child(cmd, env, logfile) as proc:
         if proc.wait() != 0:
             raise RuntimeError(f"Trainer failed for {uid}. No new batch opened. See {logfile}")
-    log(f"{uid} training processes exited. GPUs 0 and 1 released.")
+    log(f"{uid} training processes exited. GPUs {devices} released.")
 
 
 def expire_exports(root, keep):
@@ -156,12 +209,65 @@ def _at_policy_limit(state, stop_after):
     return published >= stop_after
 
 
+def pre_judge(root, uid):
+    from . import train
+    db = root / "queue.sqlite3"
+    with train.train_lock(db):
+        meta, groups = bridge.get_batch(db, uid, allow_collecting=True)
+        if not groups or meta["status"] == "trained":
+            return
+        args = argparse.Namespace(db=db, media_root=root / "media", max_context=MAX_CONTEXT,
+                                  max_images=5, judge_images="last")
+        # Keep all unfinished groups together so per-verdict fingerprints are
+        # checked even after a partial outage. Only one writer owns this queue.
+        profile = train.judge_profile("last", gui_owl=meta["model_key"] != UI_TARS.key)
+        pending = [g for g in groups if not train.load_judgment(db, uid, g, profile=profile)]
+        if pending:
+            log(f"{uid} pre-judging {len(pending)} of {len(groups)} received groups")
+            train.judge_recorded(args, meta, pending)
+
+
+@contextmanager
+def judge_pipeline(root, uid):
+    if os.environ.get("MG_PIPELINE_JUDGE") != "1":
+        yield lambda: None
+        return
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="prejudge") as pool:
+        futures = []
+
+        def submit():
+            if futures and futures[-1].done():
+                futures[-1].result()
+            futures.append(pool.submit(pre_judge, root, uid))
+
+        yield submit
+        for job in futures:
+            job.result()
+
+
 def drive(root, ready, *, port, keep, limit, stop_after=0, poll=2, backbone=UI_TARS, shared_anchor=False, nokl=False, sampler_port=None):
     """Only open a batch after checking the exact policy. Ready batches skip serving on resume."""
+    with ExitStack() as stack:
+        resident = learners = None
+        if os.getenv("MG_RESIDENT", "0") == "1":
+            if learner_count() != 4 or backbone != UI_TARS or keep != 1:
+                raise ValueError("MG_RESIDENT=1 requires UI-TARS, MG_GPUS=4, --keep-merged 1")
+            from .learners import Learners
+            resident = ResidentPolicy(stack, root, port)
+            learners = Learners()
+            stack.callback(learners.close)
+        return _drive(root, ready, port, keep, limit, stop_after, poll, backbone, shared_anchor,
+                      nokl, sampler_port, resident, learners)
+
+
+def _drive(root, ready, port, keep, limit, stop_after, poll, backbone, shared_anchor,
+           nokl, sampler_port, resident, learners):
     db = root / "queue.sqlite3"
     count = 0
     while True:
         state = bridge.current(db)
+        started = time.monotonic()
+        sampling_seconds = 0.
         if state["status"] == "complete":
             log(f'All batches complete. Final policy {state["published_version"]}')
             return True
@@ -175,7 +281,8 @@ def drive(root, ready, *, port, keep, limit, stop_after=0, poll=2, backbone=UI_T
             raise RuntimeError("Less than 30 GiB free. No files removed. Resume after freeing disk space.")
         if state["status"] != "ready":
             version = state.get("published_version") or state.get("policy_version") or "base"
-            with policy(root, port, version, backbone=backbone) as proc:
+            serving = resident.select(version) if resident else policy(root, port, version, backbone=backbone)
+            with serving as proc:
                 state = bridge.open_batch(db, version)
                 uid = state["batch_id"]
                 previous = None
@@ -192,7 +299,8 @@ def drive(root, ready, *, port, keep, limit, stop_after=0, poll=2, backbone=UI_T
                     log(f"Starting independent MobileGym rollouts. See {log_path}")
                 ready.set()
                 try:
-                    with local as sampler:
+                    collecting = time.monotonic()
+                    with local as sampler, judge_pipeline(root, uid) as submit:
                         while state["status"] == "collecting":
                             if sampler and sampler.poll() is not None:
                                 state = bridge.current(db)
@@ -203,12 +311,15 @@ def drive(root, ready, *, port, keep, limit, stop_after=0, poll=2, backbone=UI_T
                                 raise RuntimeError(f"vLLM exited during {uid}. Check run/logs/serve-{version}.log")
                             if previous != state["received"]:
                                 previous = state["received"]
+                                if previous:
+                                    submit()
                                 log(f'{uid} {state.get("perturbation_type", "mixed")} ({version}) '
                                     f'{previous}/{len(state["task_ids"])} groups received')
                             time.sleep(poll)
                             state = bridge.current(db)
                             if state["batch_id"] != uid or state["policy_version"] != version:
                                 raise RuntimeError("Another process changed the active assignment")
+                        sampling_seconds = time.monotonic() - collecting
                         if sampler:
                             sampler.wait(timeout=120)
                 finally:
@@ -217,7 +328,12 @@ def drive(root, ready, *, port, keep, limit, stop_after=0, poll=2, backbone=UI_T
             raise RuntimeError(f'Unexpected queue state {state["status"]}')
         uid = state["batch_id"]
         final = state["batch_index"] == state["total_batches"]
-        update(root, uid, cache_merged=bool(keep and not final), backbone=backbone,
+        extra = {}
+        if learners is not None:
+            stopping = (limit and count + 1 >= limit) or (stop_after and state["batch_index"] >= stop_after)
+            extra.update(learners=learners, export=bool(final or stopping))
+        update_start = time.monotonic()
+        update(root, uid, cache_merged=bool(keep and not final), backbone=backbone, **extra,
                shared_anchor=shared_anchor, nokl=nokl)
         version = "policy-" + uid
         if bridge.current(db).get("published_version") != version:
@@ -226,6 +342,10 @@ def drive(root, ready, *, port, keep, limit, stop_after=0, poll=2, backbone=UI_T
         if report["actor"]["optimizer_steps"] != 1 or report["spec"]["parent_version"] != state["policy_version"]:
             raise RuntimeError(f"Unexpected update report for {version}")
         count += 1
+        timing = dict(sampling_seconds=sampling_seconds, update_seconds=time.monotonic()-update_start,
+                      elapsed_seconds=time.monotonic()-started)
+        if (root / "logs").is_dir():
+            (root / "logs" / f"timing-{uid}.json").write_text(json.dumps(timing))
         expire_exports(root, keep)
         log(f'{version} published. Success {report["advantages"]["success_rate"]:.2%}, '
             f'free disk {shutil.disk_usage(root).free / 2**30:.1f} GiB')
@@ -239,17 +359,20 @@ def run(args):
     with exclusive(root):
         if not db.exists() and any((root / "checkpoints").glob("policy-*/batch.json")):
             raise ValueError("Found checkpoints without their queue.sqlite3. Restore the queue or use a new --run-dir.")
+        mode = os.environ.get("MG_REWARD_MODE", "legacy")
         plan = bridge.initialize(db, json.loads((PROJECT / "tasks_sub.json").read_text()), group_size=8,
-                                 backbone=backbone, schedule="split", batch_size=8)
+                                 backbone=backbone, schedule="split", batch_size=8, reward_mode=mode)
         log(f'{backbone.name}: {plan["batches"]} {plan["schedule"]} batches scheduled in {db}')
         with bridge.transaction(db) as con:
             fingerprint = con.execute("SELECT fingerprint FROM config").fetchone()[0]
         log(f"Fixed MobileGym input fingerprint {fingerprint}")
         kl = "disabled (--nokl)" if args.nokl else f"{NORMAL_KL_COEF} vs frozen base"
-        log(f"Updates use episode weight {DEFAULT_LOCAL_EPISODE_WEIGHT} on all steps, "
-            f"omega={DEFAULT_OMEGA}, beta={DEFAULT_RECOVERY_WEIGHT}, PPO weights {GROUP_WEIGHTS}, ordinary-token KL {kl}")
-        if args.shared_anchor:
-            log("Shared anchor advantage enabled: normalize 0.7 R_thought + 0.3 R_action per perturbation type")
+        log(f"PPO weights {GROUP_WEIGHTS}, ordinary-token KL {kl}")
+        if mode == "verified":
+            log("Verified state rewards: Thought is diagnostic only; local bonus capped at 0.35")
+        elif args.shared_anchor:
+            log(f"Shared anchor: 0.7 R_thought + 0.3 R_action, omega={DEFAULT_OMEGA}, "
+                f"beta={DEFAULT_RECOVERY_WEIGHT}, episode weight={DEFAULT_LOCAL_EPISODE_WEIGHT}")
         state = bridge.current(db)
         if state["status"] == "complete":
             log("This queue is already complete.")

@@ -12,15 +12,16 @@ from unittest.mock import patch
 
 from aiohttp import web, ClientSession, ClientTimeout
 from parl.uitars_gigpo import bridge, train, recording
-from parl.uitars_gigpo.models import GUI_OWL
+from parl.uitars_gigpo.models import GUI_OWL, UI_TARS
 from parl.uitars_gigpo.state_gt import SPEC, scheduled, generation_seed
 from .sample import Bridge, collect
 from .tasks import catalog, ROOT
 
 
-def init(db):
+def init(db, verified):
     data = catalog()
-    params = dict(seed=42, schedule="split", group_size=8, batch_size=8, backbone=GUI_OWL)
+    params = dict(seed=42, schedule="split", group_size=8, batch_size=8, backbone=UI_TARS if verified else GUI_OWL,
+                  reward_mode="verified" if verified else "legacy")
     plan = bridge.initialize(db, list(data.values()), **params)
     assert plan["batches"] == 240 and plan["task_conditions"] == 1920
     assert plan == bridge.initialize(db, list(data.values()), **params)
@@ -35,7 +36,8 @@ def init(db):
 
 class Dummy:
     def __init__(self, meta):
-        self.tokenizer = recording._tokenizer(GUI_OWL.path)
+        self.verified = meta["reward_mode"] == "verified"
+        self.tokenizer = recording._tokenizer(UI_TARS.path if self.verified else GUI_OWL.path)
         self.barrier = asyncio.Event()
         self.active = self.peak = self.calls = 0
         self.inputs = {}
@@ -71,6 +73,10 @@ class Dummy:
                 intent, args = "Check the screen", {"action":"key","text":"volume_up"}
             tool = json.dumps({"name":"mobile_use","arguments":args})
             text = f"Action: {intent}\n<tool_call>\n{tool}\n</tool_call>"
+            if self.verified:
+                action = {"terminate": "finished(content='')", "click": "click(start_box='（2，2）')",
+                          "system_button": "press_back()", "key": "press_back()"}[args["action"]]
+                text = f"Thought: {intent}\nAction: {action}"
             tokens = self.tokenizer.encode(text, add_special_tokens=False).ids
             return web.json_response(dict(id=f"mock-{uid}", model=body["model"], prompt_token_ids=[1,2,3],
                     choices=[dict(message=dict(content=text), token_ids=tokens,
@@ -79,10 +85,10 @@ class Dummy:
             self.active -= 1
 
 
-async def smoke(tmp):
+async def smoke(tmp, verified=False):
     started = time.monotonic()
     db = tmp/"queue.sqlite3"
-    meta = init(db)
+    meta = init(db, verified)
     mock = Dummy(meta)
     app = web.Application(client_max_size=8*1024**2)
     app.router.add_post("/v1/chat/completions",mock.handle)
@@ -114,7 +120,7 @@ async def smoke(tmp):
             return {"recovery": 1, "evidence":"stub"}
         checks.append(1)
         return {"thought": 1 if "Dismiss" in payload["anchor_thought"] else -1, "evidence":"stub"}
-    args = SimpleNamespace(db=db, batch_id=meta["batch_id"], base_model=GUI_OWL.path, media_root=tmp/"media",
+    args = SimpleNamespace(db=db, batch_id=meta["batch_id"], base_model=UI_TARS.path if verified else GUI_OWL.path, media_root=tmp/"media",
              max_context=16384, max_images=1, judge_images="last", output_root=tmp/"checkpoints",
              local_episode_weight=train.DEFAULT_LOCAL_EPISODE_WEIGHT, omega=train.DEFAULT_OMEGA,
              alpha_rec=train.RECOVERY_REWARD, recovery_weight=train.DEFAULT_RECOVERY_WEIGHT, epsilon=1e-6,
@@ -124,17 +130,28 @@ async def smoke(tmp):
         assert len(checks) == 64
         assert report == train.run(args) and len(checks) == 64 and len(semantic) == 8
     stats = report["advantages"]
-    assert stats["anchor_steps"] == 64 and stats["recovery_steps"] == 8, stats
+    assert stats["anchor_steps"] == 64 and stats["recovery_steps"] == (0 if verified else 8), stats
+    if verified:
+        assert stats["verified"]["wrong_positive"] == 0
+        assert stats["verified"]["first_correct"] == 56
+        assert stats["verified"]["invalid_steps"] == 0
+        assert report["spec"]["advantage_mode"] == "verified_v2"
+        assert stats["verified"]["anchor_without_progress_positive"] == 0
     assert stats["decision_steps"] == mock.calls-8
     assert stats["missed_attempts"] == stats["resampled_rollouts"] == 8
     assert stats["successful_trajectories"] == 0  # all 64 triggered failures must still be kept
     assert stats["missed_by_reason"] == {"COMPLETE": 8}
     summary = dict(real_model=False, elapsed=round(time.monotonic()-started,1), peak=mock.peak,
                    mock_requests=mock.calls, retries=8, thought_calls=len(checks), recovery_intent_calls=len(semantic), **stats)
-    (ROOT/".local/logs/smoke-report.json").write_text(json.dumps(summary,indent=2))
+    name = "smoke-verified.json" if verified else "smoke-report.json"
+    (ROOT/".local/logs"/name).write_text(json.dumps(summary,indent=2))
     print("PASS", {k:v for k,v in summary.items() if isinstance(v,(int,float))})
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verified", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        asyncio.run(smoke(Path(tmp)))
+        asyncio.run(smoke(Path(tmp), verified=args.verified))

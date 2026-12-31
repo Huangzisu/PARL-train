@@ -34,7 +34,7 @@ class Backbone:
 PROJECT = Path(__file__).resolve().parents[1]
 _DEFAULT_ROOT = Path("/root/autodl-tmp")
 DATA_ROOT = Path(os.environ.get("PARL_DATA_ROOT") or (
-    _DEFAULT_ROOT if _DEFAULT_ROOT.is_dir() else PROJECT / ".local-data"
+    _DEFAULT_ROOT if os.path.isdir(_DEFAULT_ROOT) else PROJECT / ".local-data"
 )).expanduser().absolute()
 UI_TARS = Backbone("ui-tars", DATA_ROOT / "ui-tars/models/UI-TARS-1.5-7B", "qwen2_5_vl")
 GUI_OWL = Backbone("gui-owl", DATA_ROOT / "gui-owl/GUI-Owl-1.5-8B-Instruct", "qwen3_vl",

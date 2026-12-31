@@ -10,7 +10,7 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from uitars_gigpo import advantages as adv, bridge, judge_retry, train
+from uitars_gigpo import advantages as adv, bridge, judge_retry, online, train
 
 
 class JudgeResumeTest(unittest.TestCase):
@@ -37,6 +37,34 @@ class JudgeResumeTest(unittest.TestCase):
         with bridge.transaction(self.db) as con:
             return {(task, rid, role): json.loads(raw) for task, rid, role, raw in con.execute(
                 "SELECT task, rollout_id, role, payload FROM judgment_parts")}
+
+    @patch.dict("os.environ", MG_PIPELINE_JUDGE="1")
+    def test_early_verdict_cached_without_opening_partial_batch_for_training(self):
+        root = self.db.parent
+        meta = bridge.open_batch(self.db, "base")
+        uid = meta["batch_id"]
+        group = dict(self.group, task_id=meta["task_ids"][0], policy_version="base")
+        with bridge.transaction(self.db, write=True) as con:
+            con.execute("INSERT INTO groups_data VALUES (?,?,?)", (uid, group["task_id"], json.dumps(group)))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            bridge.get_batch(self.db, uid)
+        scored = Event()
+
+        def early(args, partial, groups):
+            self.assertEqual(groups, [group])
+            self.assertEqual(partial["status"], "collecting")
+            bridge.store_judgment(args.db, uid, dict(group), profile=self.profile)
+            scored.set()
+
+        with patch.object(train, "judge_recorded", side_effect=early) as judge:
+            with online.judge_pipeline(root, uid) as submit:
+                submit()
+                self.assertTrue(scored.wait(5))
+                submit()
+            judge.assert_called_once()
+        with patch.object(train, "judge_rollout", side_effect=AssertionError("duplicate verdict")):
+            self.assertEqual(train.judge_groups(self.db, uid, [group], {}, self.profile)[0]["task_id"],
+                             group["task_id"])
 
     def test_exhausted_recovery_resumes_only_missing_call_across_tasks(self):
         # Simulate a standalone trainer reopening a pre-migration queue.

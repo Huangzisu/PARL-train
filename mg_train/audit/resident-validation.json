@@ -1,0 +1,154 @@
+{
+  "hardware": "4 x A100 80GB",
+  "model": "UI-TARS-1.5-7B",
+  "probe": {
+    "num_screenshots": 4,
+    "total_tokens": 128,
+    "tokens_and_logprobs_exact": true,
+    "model_version": "policy-b00001",
+    "replica_projection_sha256": "3da9f67a9b2df9fa36328606249091cd919a1a903f74ad53df9d8a3ce9e920dd",
+    "note": "Four real screenshots; same seed per pair, same 32-token cap and temperature 1.0. These were fixed inference probes, not the benchmark."
+  },
+  "replay": {
+    "full_first_batch": {
+      "paths": [
+        "src",
+        "warm1"
+      ],
+      "batch_id": "b00001",
+      "spec_match": true,
+      "advantages_match": true,
+      "actor": [
+        {
+          "elapsed_seconds": 154.41948161402252,
+          "replay_seconds": 98.72306253307033,
+          "policy_loss": 0.10975176387000829,
+          "grad_norm_before_clip": 0.024321550503373146,
+          "mean_abs_logprob_delta": 0.03087458137059614,
+          "peak_gpu_gib": 32.941386222839355
+        },
+        {
+          "elapsed_seconds": 118.79591898596846,
+          "replay_seconds": 98.53565653297119,
+          "policy_loss": 0.10975176387000829,
+          "grad_norm_before_clip": 0.024331046268343925,
+          "mean_abs_logprob_delta": 0.03087458137059614,
+          "peak_gpu_gib": 32.94322395324707
+        }
+      ],
+      "adapter_mean_abs_diff": 2.2775012098463776e-8,
+      "adapter_max_abs_diff": 0.000019906041416106746
+    },
+    "same_parent_first_36_decisions_cold_vs_resident": {
+      "paths": [
+        "ref1",
+        "live1"
+      ],
+      "batch_id": "b00002",
+      "spec_match": true,
+      "advantages_match": true,
+      "actor": [
+        {
+          "elapsed_seconds": 62.453540058922954,
+          "replay_seconds": 6.80800167308189,
+          "policy_loss": 0.000019223974959459156,
+          "grad_norm_before_clip": 0.006092039402574301,
+          "mean_abs_logprob_delta": 0.037273688319527314,
+          "peak_gpu_gib": 29.95327138900757
+        },
+        {
+          "elapsed_seconds": 25.961878261063248,
+          "replay_seconds": 6.864599040010944,
+          "policy_loss": 0.000019223974959459156,
+          "grad_norm_before_clip": 0.006091812159866095,
+          "mean_abs_logprob_delta": 0.037273688319527314,
+          "peak_gpu_gib": 29.95327138900757
+        }
+      ],
+      "adapter_mean_abs_diff": 1.3565959910977199e-8,
+      "adapter_max_abs_diff": 0.000013200791727285832
+    },
+    "same_parent_first_36_decisions_cold_vs_cold": {
+      "paths": [
+        "ref1",
+        "ref2"
+      ],
+      "batch_id": "b00002",
+      "spec_match": true,
+      "advantages_match": true,
+      "actor": [
+        {
+          "elapsed_seconds": 62.453540058922954,
+          "replay_seconds": 6.80800167308189,
+          "policy_loss": 0.000019223974959459156,
+          "grad_norm_before_clip": 0.006092039402574301,
+          "mean_abs_logprob_delta": 0.037273688319527314,
+          "peak_gpu_gib": 29.95327138900757
+        },
+        {
+          "elapsed_seconds": 63.922590881004,
+          "replay_seconds": 6.7893718120176345,
+          "policy_loss": 0.000019223974959459156,
+          "grad_norm_before_clip": 0.006090488750487566,
+          "mean_abs_logprob_delta": 0.037273688319527314,
+          "peak_gpu_gib": 29.95327138900757
+        }
+      ],
+      "adapter_mean_abs_diff": 1.3965220091449737e-8,
+      "adapter_max_abs_diff": 0.000013758676686848048
+    }
+  },
+  "production_queue": [
+    [
+      "b00001",
+      "base",
+      "policy-b00001"
+    ],
+    [
+      "b00002",
+      "policy-b00001",
+      null
+    ]
+  ],
+  "description": "UI-TARS PARL resident mode, isolated validation only. No online rollouts or optimizer updates were committed to the production queue.",
+  "cases": {
+    "src": "original run",
+    "warm1": "resident replay of b00001 using cached judgments, followed by a truncated b00002",
+    "ref1": "cold trainer with original b00001 parent; 36 decisions, with vLLM in memory",
+    "ref2": "cold trainer repeat with original b00001 parent; 36 decisions, vLLM stopped",
+    "live1": "resident trainer with original b00001 parent; 36 decisions, with vLLM in memory"
+  },
+  "test_suite": {
+    "ran": 69,
+    "passed": 67,
+    "skipped": 2
+  },
+  "files_sha256": {
+    "mg_train/README.md": "467eafa2d841de2ffabaddb654267b0fccb71cc87cf7981efdee51ac69e8921e",
+    "mg_train/probe.py": "20dc13cce45c85c85b0e6410d9cc7f1c4bab4c3841dac0129cca68aae303e42f",
+    "mg_train/run.sh": "515b914e561e71141f0eb30571888f60e6f19621cef8f07f954d77498efdf423",
+    "parl/scripts/serve_policy.sh": "9453a92d671d4d1fad5615d46f621392541da1d2ea693051da155fc070f7b489",
+    "parl/tests/test_online.py": "340a9e420120d47f10ec3bbc26562114ca690249ce0d2550297590aca1855876",
+    "parl/uitars_gigpo/actor.py": "0bfdf4d4877d0c8513293a8e03fab6de4951583563f08f9e8b9ddc8b2e70d5d6",
+    "parl/uitars_gigpo/online.py": "8b4626358c1009814bacf248e4cf67f506e66310c5b363626c93ed97283e9026",
+    "parl/uitars_gigpo/train.py": "e5e6280c0e5deb7632f807ddbc1bde6b0c4cd6f9f0e0a5e35cc2bedcfc6f19c3",
+    "parl/uitars_gigpo/learners.py": "7dcb9714ef20fb07e41a738e7692637a5f70e43d57dcb05c8dfc71d4f25acef9",
+    "parl/uitars_gigpo/resident.py": "4d782b0e1af9735b85b113212ba3c7da44f7c1af9742e338da316a6fb003f82f"
+  },
+  "version_switch_test": {
+    "single_vllm_process": true,
+    "verified_replicas_per_switch": 4,
+    "versions": [
+      "policy-b00001",
+      "policy-b00002",
+      "policy-b00001"
+    ],
+    "seconds": [
+      0.74,
+      0.66,
+      0.66
+    ],
+    "checkpoint_source": "warm1 isolated replay; second update limited to 36 decisions"
+  },
+  "rebuilt_merged_projection_digest_match": true
+}
